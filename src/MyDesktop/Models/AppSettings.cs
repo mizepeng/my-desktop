@@ -114,6 +114,21 @@ public enum TabAlignment
 }
 
 /// <summary>
+/// 分区密码锁的解锁方式。
+/// </summary>
+public enum FenceLockMethod
+{
+	/// <summary>
+	/// 输入自定义的密码（AppSettings.FenceLockPassword）。
+	/// </summary>
+	Password,
+	/// <summary>
+	/// Windows Hello（PIN、指纹、人脸），系统显示验证框；设过密码的话，Hello 用不了时改用密码。
+	/// </summary>
+	WindowsHello,
+}
+
+/// <summary>
 /// 隐私模式下打码的内容什么时候露出来。
 /// </summary>
 public enum PrivacyReveal
@@ -363,6 +378,16 @@ public sealed class AppSettings
 	/// 分区密码锁的密码，只存 PBKDF2 的校验值（格式见 Core/FenceLockPassword），不存明文；为空表示还没设密码。
 	/// </summary>
 	public string? FenceLockPassword { get; set; }
+
+	/// <summary>
+	/// 分区密码锁的解锁方式；选 Windows Hello 时密码可以不设，设了就是 Hello 用不了时的备用。
+	/// </summary>
+	public FenceLockMethod FenceLockMethod { get; set; }
+
+	/// <summary>
+	/// 解锁后鼠标离开分区多少秒重新锁上；0 表示离开就锁。卷起时总是立即锁上。
+	/// </summary>
+	public double FenceRelockSeconds { get; set; } = 1;
 
 	/// <summary>
 	/// 已经给升级上来的配置补过快捷方式分类规则（见 FenceManager.MigrateCategoryRules）；只补一次，之后用户删掉也不再加回来。
@@ -632,7 +657,7 @@ public sealed class FenceSettings
 	public bool Locked { get; set; }
 
 	/// <summary>
-	/// 上了密码锁：内容藏起来，输入密码（AppSettings.FenceLockPassword）后才显示，卷起或鼠标离开后重新锁上。
+	/// 上了密码锁：内容藏起来，验证（AppSettings.FenceLockMethod：密码或 Windows Hello）后才显示，卷起或鼠标离开后重新锁上。
 	/// </summary>
 	public bool PasswordLocked { get; set; }
 

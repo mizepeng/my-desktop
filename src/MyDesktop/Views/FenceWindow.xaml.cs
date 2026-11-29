@@ -63,6 +63,8 @@ internal partial class FenceWindow : Window
 	bool _unlocked;
 	// 刚解锁时鼠标还在密码框那边，给一点时间移回分区，过了这个时间鼠标仍不在分区上就重新锁上
 	DateTime _relockGraceUntil;
+	// 正在等密码框或 Windows Hello 验证框，这期间再点不重复弹
+	bool _verifyingLock;
 	IntPtr _hwnd;
 	FileSystemWatcher? _watcher;
 
@@ -140,7 +142,6 @@ internal partial class FenceWindow : Window
 	// 隐藏标题栏的分区：标题栏现在浮出来了
 	bool _titlePeek;
 	// 隐藏标题栏时浮出来的标题栏用的背景：比平时的灰底不透明，盖在图标上也看得清
-	Brush? _floatingTitleBackground;
 	Brush? _titleBackground;
 
 	// 列表鼠标交互
@@ -310,13 +311,34 @@ internal partial class FenceWindow : Window
 	/// <summary>
 	/// 卷起后连标题栏也藏起来：分区单独设置优先，为空时跟随全局默认。
 	/// </summary>
-	bool AutoHides => Model.AutoHide ?? Settings.AutoHide;
+	bool AutoHides => !_peekReveal && ((Model.AutoHide ?? Settings.AutoHide) || !ShowsTitleBar);
+
+	// 速览期间：隐藏的标题栏、卷起后藏起来的分区都露出来，免得忘了位置就再也找不到（Max 要求）
+	bool _peekReveal;
+
+	/// <summary>
+	/// 进入或退出速览（FenceManager.StartPeek、EndPeek）：露出或重新藏起标题栏和自动隐藏的分区。
+	/// </summary>
+	public void SetPeekReveal(bool reveal)
+	{
+		if (_peekReveal == reveal)
+		{
+			return;
+		}
+		_peekReveal = reveal;
+		UpdateRollVisuals();
+	}
+
+	/// <summary>
+	/// 展开时显示标题栏（分区单独设置优先，为空时跟随全局）。不显示时卷起后也一起藏起来（见 AutoHides）。
+	/// </summary>
+	bool ShowsTitleBar => _peekReveal || (Model.ShowTitleBar ?? Settings.ShowTitleBars);
 
 	/// <summary>
 	/// 展开时不显示标题栏（分区单独设置优先，为空时跟随全局）：标题栏平时藏着，内容占满分区，鼠标移到标题栏那一条时浮在内容上面。
 	/// 卷起时（包括悬停临时展开）照常显示收起的那一条。
 	/// </summary>
-	bool FloatsTitleBar => !(Model.ShowTitleBar ?? Settings.ShowTitleBars) && !Model.RolledUp;
+	bool FloatsTitleBar => !ShowsTitleBar && !Model.RolledUp;
 
 	/// <summary>
 	/// 现在是否处于藏起来的状态（收起动画播完、只剩看不见的那一条）。
@@ -1742,7 +1764,8 @@ internal partial class FenceWindow : Window
 			return;
 		}
 		// 改名、菜单开着时一直显示；正在拖标签时也不藏
-		peek |= TitleEditor.IsVisible || FilterHost.IsVisible || _menuOpen || _draggedTab != null || MergeHint.IsVisible;
+		// 隐藏的标题栏一直藏着，鼠标移过去也不浮出（Max 要求），只有改名、筛选时要用输入框才露出来；拖动分区按住 Alt 拖（见 OnPreviewMouseLeftButtonDown）
+		peek = TitleEditor.IsVisible || FilterHost.IsVisible;
 		if (peek == _titlePeek)
 		{
 			return;
@@ -1755,33 +1778,9 @@ internal partial class FenceWindow : Window
 	{
 		bool shown = _titlePeek || !_titleFloating;
 		TitleBar.IsHitTestVisible = shown;
-		TitleBar.Background = _titleFloating ? _floatingTitleBackground : _titleBackground;
+		TitleBar.Background = _titleBackground;
 		var animation = new DoubleAnimation(shown ? 1 : 0, TimeSpan.FromMilliseconds(animate ? (shown ? 90 : 160) : 0));
 		TitleBar.BeginAnimation(OpacityProperty, animation);
-	}
-
-	/// <summary>
-	/// 鼠标在标题栏原来那一条（分区边缘往里一个标题栏的厚度）里时，隐藏的标题栏浮出来。
-	/// </summary>
-	protected override void OnPreviewMouseMove(MouseEventArgs e)
-	{
-		base.OnPreviewMouseMove(e);
-		if (!_titleFloating || _titleEdge is not RollEdge edge)
-		{
-			return;
-		}
-		var point = e.GetPosition(this);
-		double strip = TitleBarDip + FrameBorderDip;
-		// 弹出右键菜单等时会收到鼠标在窗口外的移动，不算
-		bool inside = point.X >= 0 && point.Y >= 0 && point.X <= ActualWidth && point.Y <= ActualHeight;
-		bool inStrip = inside && edge switch
-		{
-			RollEdge.Top => point.Y <= strip,
-			RollEdge.Bottom => point.Y >= ActualHeight - strip,
-			RollEdge.Left => point.X <= strip,
-			RollEdge.Right => point.X >= ActualWidth - strip,
-		};
-		SetTitlePeek(inStrip || TitleBar.IsMouseCaptured);
 	}
 
 	void SetShowTitleBar(bool? show)
@@ -2065,11 +2064,7 @@ internal partial class FenceWindow : Window
 		double titleScale = Math.Min(1, opacity / 0.45);
 		byte titleAlpha = (byte)Math.Max(1, Math.Round((light ? 0x12 : 0x30) * titleScale));
 		_titleBackground = Frozen(Color.FromArgb(titleAlpha, 0, 0, 0));
-		// 浮出来的标题栏盖在图标上，用接近不透明的底色（深色文字配浅底、白字配深底），带一点分区自己的颜色
-		_floatingTitleBackground = light
-				? Frozen(Color.FromArgb(0xE6, (byte)(baseColor.R / 2 + 0x7F), (byte)(baseColor.G / 2 + 0x7F), (byte)(baseColor.B / 2 + 0x7F)))
-				: Frozen(Color.FromArgb(0xD9, (byte)(baseColor.R / 3), (byte)(baseColor.G / 3), (byte)(baseColor.B / 3)));
-		TitleBar.Background = _titleFloating ? _floatingTitleBackground : _titleBackground;
+		TitleBar.Background = _titleBackground;
 		Resources["FenceForeground"] = Frozen(light ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White);
 		Resources["FenceHover"] = Frozen(light ? Color.FromArgb(0x14, 0, 0, 0) : Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
 		Resources["FenceSelected"] = Frozen(light ? Color.FromArgb(0x1E, 0, 0, 0) : Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -2573,6 +2568,11 @@ internal partial class FenceWindow : Window
 	void UpdateBadges()
 	{
 		FilterButton.Visibility = Model.IsPortal && !IsLockedAway ? Visibility.Visible : Visibility.Collapsed;
+		LockButton.Visibility = Model.PasswordLocked ? Visibility.Visible : Visibility.Collapsed;
+		LockButton.Content = IsLockedAway ? "\uE72E" : "\uE785";
+		LockButton.ToolTip = IsLockedAway ? "验证后显示内容" : "立即锁上";
+		// 竖放的标题栏整体转了 90°，锁图标转回来保持正立
+		LockButton.LayoutTransform = _titleEdge is RollEdge.Left or RollEdge.Right ? new RotateTransform(-90) : Transform.Identity;
 		bool portal = Model.IsPortal && TabStrip.ItemsSource == null;
 		PortalIcon.Source = portal ? ShellIconLoader.FolderIcon : null;
 		PortalIcon.Visibility = portal ? Visibility.Visible : Visibility.Collapsed;
@@ -2774,6 +2774,32 @@ internal partial class FenceWindow : Window
 		}
 	}
 
+	/// <summary>
+	/// 按住 Alt 在分区任意位置按下左键拖动：移动整个分区（隐藏了标题栏的分区靠它拖动，其他分区也可以这样拖），吸附、框选后一起移动照常。
+	/// </summary>
+	protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+	{
+		base.OnPreviewMouseLeftButtonDown(e);
+		if (e.Handled || Keyboard.Modifiers != ModifierKeys.Alt || Model.Locked || TitleEditor.IsVisible || IsInside<TextBox>(e.OriginalSource))
+		{
+			return;
+		}
+		e.Handled = true;
+		CommitAllRenames();
+		if (!_manager.IsFenceSelected(this))
+		{
+			_manager.ClearFenceSelection();
+		}
+		try
+		{
+			DragMove();
+		}
+		catch (InvalidOperationException)
+		{
+			// 鼠标已松开时 DragMove 会抛异常，忽略即可
+		}
+	}
+
 	protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
 	{
 		base.OnPreviewMouseDown(e);
@@ -2786,6 +2812,9 @@ internal partial class FenceWindow : Window
 		SetTitlePeek(false);
 		if (_unlocked)
 		{
+			// 能离开说明鼠标回到过分区，刚解锁的宽限到此为止
+			_relockGraceUntil = DateTime.MinValue;
+			_relockTimer.Interval = RelockDelay;
 			RestartTimer(_relockTimer);
 		}
 		_revealTimer.Stop();
@@ -4203,15 +4232,18 @@ internal partial class FenceWindow : Window
 		var separator = ExtraMenuItem.Separator;
 		var items = new List<ExtraMenuItem>
 		{
-			new("新建分区", () => _manager.CreateFence(near: this, editTitle: true)),
-			new("新建文件夹映射分区…", () => _manager.CreatePortalFence(this)),
-			new("新建智能分区", Children: _manager.SmartFenceMenuItems(this, null)),
+			new("新建", Children:
+			[
+				new("分区", () => _manager.CreateFence(near: this, editTitle: true)),
+				new("文件夹映射分区…", () => _manager.CreatePortalFence(this)),
+				new("智能分区", Children: _manager.SmartFenceMenuItems(this, null)),
+			]),
 			separator,
 		};
 		if (!inShellMenu)
 		{
-			items.Add(new("粘贴\tCtrl+V", PasteFromClipboard, Enabled: folderExists && ItemOps.ClipboardHasFiles()));
-			items.Add(new("新建文件夹", NewFolder, Enabled: folderExists));
+			items.Add(new("粘贴\tCtrl+V", PasteFromClipboard, Enabled: folderExists && !IsLockedAway && ItemOps.ClipboardHasFiles()));
+			items.Add(new("新建文件夹", NewFolder, Enabled: folderExists && !IsLockedAway));
 		}
 		items.Add(new("刷新\tF5", RefreshByUser));
 		items.Add(separator);
@@ -4240,25 +4272,27 @@ internal partial class FenceWindow : Window
 		view.Add(new("详细信息", () => SetView(FenceView.Details, Model.IconSize), Checked: Model.View == FenceView.Details, Radio: true));
 		view.Add(separator);
 		// 上面选了图标大小就是单独设置，勾上这一项清掉，改回跟随设置里的默认图标大小
-		view.Add(new("图标大小跟随默认外观", () => SetView(Model.View, null), Checked: Model.IconSize == null));
+		view.Add(new("图标大小跟随全局", () => SetView(Model.View, null), Checked: Model.IconSize == null));
 		items.Add(new("查看", Children: view));
 
+		// 颜色、不透明度、背景效果、边框、图标名称都收进「外观」
+		var appearance = new List<ExtraMenuItem>();
 		var colors = Appearance.ColorPresets
 				.Select(preset => new ExtraMenuItem(preset.Name, () => SetColor(preset.Hex), Swatch: Appearance.ParseColor(preset.Hex, Colors.Black),
 						Checked: string.Equals(Model.Color, preset.Hex, StringComparison.OrdinalIgnoreCase), Radio: true))
 				.ToList();
 		colors.Add(separator);
 		colors.Add(new("自定义颜色…", PickCustomColor));
-		colors.Add(new("跟随默认外观", () => SetColor(null), Checked: Model.Color == null, Radio: true));
-		items.Add(new("背景颜色", Children: colors));
+		colors.Add(new("跟随全局", () => SetColor(null), Checked: Model.Color == null, Radio: true));
+		appearance.Add(new("背景颜色", Children: colors));
 
 		// 单独设置的不透明度在对话框里用滑块精确调整；以前的预设档存的就是对应的小数（如 25% 存成 0.25），滑块直接显示成同样的百分比
 		double opacityPercent = Math.Round(Math.Clamp(Model.Opacity ?? Settings.DefaultOpacity, 0, 1) * 100);
-		items.Add(new("不透明度", Children:
+		appearance.Add(new("不透明度", Children:
 		[
 			new($"调整…（当前 {opacityPercent:0}%）", PickOpacity, Checked: Model.Opacity != null, Radio: true),
 			separator,
-			new("跟随默认外观", () =>
+			new("跟随全局", () =>
 			{
 				CloseOpacityDialog();
 				SetOpacity(null);
@@ -4269,25 +4303,27 @@ internal partial class FenceWindow : Window
 				.Select(effect => new ExtraMenuItem(effect.DisplayName(), () => SetBackground(effect), Checked: Model.Background == effect, Radio: true))
 				.ToList();
 		effects.Add(separator);
-		effects.Add(new("跟随默认外观", () => SetBackground(null), Checked: Model.Background == null, Radio: true));
-		items.Add(new("背景效果", Children: effects));
+		effects.Add(new("跟随全局", () => SetBackground(null), Checked: Model.Background == null, Radio: true));
+		appearance.Add(new("背景效果", Children: effects));
 
-		items.Add(new("边框", Children:
+		appearance.Add(new("边框", Children:
 		[
 			new("显示", () => SetBorder(true), Checked: Model.Border == true, Radio: true),
 			new("不显示", () => SetBorder(false), Checked: Model.Border == false, Radio: true),
 			separator,
-			new("跟随默认外观", () => SetBorder(null), Checked: Model.Border == null, Radio: true),
+			new("跟随全局", () => SetBorder(null), Checked: Model.Border == null, Radio: true),
 		]));
 		// 只在图标视图里起作用；列表、详细信息视图总是显示名称
-		items.Add(new("图标名称", Children:
+		appearance.Add(new("图标名称", Children:
 		[
 			new("显示", () => SetShowIconNames(true), Checked: Model.ShowIconNames == true, Radio: true),
 			new("不显示", () => SetShowIconNames(false), Checked: Model.ShowIconNames == false, Radio: true),
 			separator,
-			new("跟随默认外观", () => SetShowIconNames(null), Checked: Model.ShowIconNames == null, Radio: true),
+			new("跟随全局", () => SetShowIconNames(null), Checked: Model.ShowIconNames == null, Radio: true),
 		]));
-		items.Add(new("外观应用到所有分区…", () => _manager.ApplyAppearanceToAll(this), Enabled: Settings.Fences.Count > 1));
+		appearance.Add(separator);
+		appearance.Add(new("应用到所有分区…", () => _manager.ApplyAppearanceToAll(this), Enabled: Settings.Fences.Count > 1));
+		items.Add(new("外观", Children: appearance));
 		items.Add(separator);
 		items.Add(new("重命名分区", BeginTitleEdit));
 		var tabs = _manager.TabsOf(this);
@@ -4304,38 +4340,49 @@ internal partial class FenceWindow : Window
 			]));
 		}
 		items.Add(new(Model.RolledUp ? "展开分区" : "卷起分区", ToggleRollUp));
+		// 卷起方向、卷起后自动隐藏、标题栏收进「卷起与标题栏」
 		var edges = new List<ExtraMenuItem>
 		{
 			new("自动（按贴着的屏幕边）", () => SetRollDirection(null), Checked: Model.RollDirection == null, Radio: true),
 			separator,
 		};
 		edges.AddRange(Enum.GetValues<RollEdge>().Select(edge => new ExtraMenuItem(edge.DisplayName(), () => SetRollDirection(edge), Checked: Model.RollDirection == edge, Radio: true)));
-		items.Add(new("卷起方向", Children: edges));
-		items.Add(new("卷起后自动隐藏", Children:
+		var roll = new List<ExtraMenuItem> { new("卷起方向", Children: edges) };
+		// 隐藏了标题栏的分区卷起后总是藏起来，这一项不起作用
+		roll.Add(new(ShowsTitleBar ? "卷起后自动隐藏标题栏" : "卷起后自动隐藏标题栏（不显示标题栏时不可用）", Enabled: ShowsTitleBar, Children:
 		[
 			new("开启", () => SetAutoHide(true), Checked: Model.AutoHide == true, Radio: true),
 			new("关闭", () => SetAutoHide(false), Checked: Model.AutoHide == false, Radio: true),
 			separator,
-			new(Settings.AutoHide ? "跟随默认（开启）" : "跟随默认（关闭）", () => SetAutoHide(null), Checked: Model.AutoHide == null, Radio: true),
+			new(Settings.AutoHide ? "跟随全局（开启）" : "跟随全局（关闭）", () => SetAutoHide(null), Checked: Model.AutoHide == null, Radio: true),
 		]));
-		items.Add(new("标题栏", Children:
+		roll.Add(new("标题栏", Children:
 		[
 			new("显示", () => SetShowTitleBar(true), Checked: Model.ShowTitleBar == true, Radio: true),
-			new("隐藏（鼠标移到标题栏的位置时浮出）", () => SetShowTitleBar(false), Checked: Model.ShowTitleBar == false, Radio: true),
+			new("隐藏（按住 Alt 拖动分区）", () => SetShowTitleBar(false), Checked: Model.ShowTitleBar == false, Radio: true),
 			separator,
-			new(Settings.ShowTitleBars ? "跟随默认（显示）" : "跟随默认（隐藏）", () => SetShowTitleBar(null), Checked: Model.ShowTitleBar == null, Radio: true),
+			new(Settings.ShowTitleBars ? "跟随全局（显示）" : "跟随全局（隐藏）", () => SetShowTitleBar(null), Checked: Model.ShowTitleBar == null, Radio: true),
 		]));
-		items.Add(new("锁定分区", ToggleLock, Checked: Model.Locked));
-		items.Add(new("密码锁（输入密码才显示内容）", TogglePasswordLock, Checked: Model.PasswordLocked));
+		items.Add(new("卷起与标题栏", Children: roll));
+		items.Add(new("锁定", Children:
+		[
+			new("锁定位置和大小", ToggleLock, Checked: Model.Locked),
+			new("密码锁（验证后才显示内容）", TogglePasswordLock, Checked: Model.PasswordLocked),
+		]));
 		if (Model.IsPortal)
 		{
-			items.Add(new("在资源管理器中打开", OpenFolderInExplorer, Enabled: folderExists && !IsLockedAway));
-			items.Add(new("复制文件夹路径", CopyFolderPath));
-			items.Add(Model.Smart != null
-					? new("修改筛选条件…", () => _manager.EditSmartFence(this))
-					: new("更换映射文件夹…", () => _manager.ChangePortalFolder(this)));
+			items.Add(new("文件夹", Children:
+			[
+				new("在资源管理器中打开", OpenFolderInExplorer, Enabled: folderExists && !IsLockedAway),
+				new("复制文件夹路径", CopyFolderPath),
+				Model.Smart != null
+						? new("修改筛选条件…", () => _manager.EditSmartFence(this))
+						: new("更换映射文件夹…", () => _manager.ChangePortalFolder(this)),
+			]));
 		}
 		items.Add(separator);
+		var customized = CustomizedSettings();
+		items.Add(new(customized.Count == 0 ? "全部跟随全局设置" : $"全部跟随全局设置…（单独改过 {customized.Count} 项）", FollowGlobalSettings, Enabled: customized.Count > 0));
 		items.Add(new("MyDesktop 设置…", _manager.ShowSettings));
 		items.Add(new("删除分区…", () => _manager.DeleteFence(this)));
 		return items;
@@ -4442,6 +4489,76 @@ internal partial class FenceWindow : Window
 		_manager.SaveSoon();
 	}
 
+	/// <summary>
+	/// 这个分区单独改过、没有跟随全局的设置项的名称。
+	/// </summary>
+	List<string> CustomizedSettings()
+	{
+		var names = new List<string>();
+		if (Model.Color != null)
+		{
+			names.Add("背景颜色");
+		}
+		if (Model.Opacity != null)
+		{
+			names.Add("不透明度");
+		}
+		if (Model.Background != null)
+		{
+			names.Add("背景效果");
+		}
+		if (Model.Border != null)
+		{
+			names.Add("边框");
+		}
+		if (Model.IconSize != null)
+		{
+			names.Add("图标大小");
+		}
+		if (Model.ShowIconNames != null)
+		{
+			names.Add("图标名称");
+		}
+		if (Model.ShowTitleBar != null)
+		{
+			names.Add("标题栏");
+		}
+		if (Model.AutoHide != null)
+		{
+			names.Add("卷起后自动隐藏标题栏");
+		}
+		return names;
+	}
+
+	/// <summary>
+	/// 分区菜单「全部跟随全局设置」：列出单独改过的项，确认后都改回跟随全局（忘了改过什么时一次找回来）。
+	/// 排序、卷起方向、锁定、密码锁不算：它们没有全局设置可跟随。
+	/// </summary>
+	void FollowGlobalSettings()
+	{
+		var custom = CustomizedSettings();
+		if (custom.Count == 0
+				|| MessageDialog.Show("全部跟随全局设置", $"「{Model.Title}」单独改过这些设置：\n\n{string.Join("\n", custom.Select(name => $"• {name}"))}\n\n都改回跟随全局设置吗？", "跟随全局", "取消") != 0)
+		{
+			return;
+		}
+		CloseOpacityDialog();
+		Model.Color = null;
+		Model.Opacity = null;
+		Model.Background = null;
+		Model.Border = null;
+		Model.IconSize = null;
+		Model.ShowIconNames = null;
+		Model.ShowTitleBar = null;
+		Model.AutoHide = null;
+		Log.Info($"分区「{Model.Title}」全部跟随全局设置：{string.Join("、", custom)}");
+		ApplyAppearance();
+		ApplyViewMode();
+		UpdateRollVisuals();
+		_manager.SyncGroup(this);
+		_manager.SaveSoon();
+	}
+
 	void SetColor(string? hex)
 	{
 		Model.Color = hex;
@@ -4458,7 +4575,7 @@ internal partial class FenceWindow : Window
 
 	/// <summary>
 	/// 用滑块调整这个分区的不透明度，拖动时实时预览；对话框不是模态的，开着时照常能拖动分区。
-	/// 已经开着时只激活它；取消时恢复原来的设置（包括原来跟随默认外观）。
+	/// 已经开着时只激活它；取消时恢复原来的设置（包括原来跟随全局）。
 	/// </summary>
 	void PickOpacity()
 	{
@@ -4543,55 +4660,123 @@ internal partial class FenceWindow : Window
 	}
 
 	/// <summary>
-	/// 菜单里开关密码锁：还没设密码时先设一个（所有分区共用）；锁着时取消要先输对密码。
+	/// 验证分区密码锁（密码或 Windows Hello，见 FenceManager.VerifyFenceLockAsync）；已经在等验证框时直接返回 false。
 	/// </summary>
-	void TogglePasswordLock()
+	async Task<bool> VerifyLockAsync(string title, string message)
 	{
-		if (!Model.PasswordLocked)
+		if (_verifyingLock)
 		{
-			if (Settings.FenceLockPassword == null)
-			{
-				var stored = PasswordDialog.AskNew("设置分区密码",
-						"上了密码锁的分区要输入这个密码才显示里面的图标，卷起或鼠标离开后自动重新锁上。所有分区共用这一个密码，可以在设置的「隐私模式」页修改。", null);
-				if (stored == null)
-				{
-					return;
-				}
-				Settings.FenceLockPassword = stored;
-				Log.Info("设置了分区密码锁的密码");
-			}
-			Model.PasswordLocked = true;
-			Log.Info($"分区「{Model.Title}」上了密码锁");
+			// 这个分区已经在等验证框：再点一下时验证框又失去了焦点，找回前台，验证通过后解开的也改成它
+			_manager.RetargetVerification(this);
+			return false;
 		}
-		else
+		_verifyingLock = true;
+		try
 		{
-			if (IsLockedAway && !PasswordDialog.Verify("取消密码锁", $"输入密码，取消「{Model.Title}」的密码锁。", Settings.FenceLockPassword!))
-			{
-				return;
-			}
-			Model.PasswordLocked = false;
-			Log.Info($"分区「{Model.Title}」取消了密码锁");
+			return await _manager.VerifyFenceLockAsync(this, title, message);
 		}
-		_unlocked = false;
-		ApplyPasswordLock();
-		_manager.SaveSoon();
+		finally
+		{
+			_verifyingLock = false;
+		}
 	}
 
 	/// <summary>
-	/// 点锁着的分区：输对密码就露出内容，之后卷起或鼠标离开分区时重新锁上。
+	/// 菜单里开关密码锁：上锁前确认能解锁（还没设密码就先设一个；用 Windows Hello 时确认它能用）；锁着时取消要先通过验证。
 	/// </summary>
+	async void TogglePasswordLock()
+	{
+		try
+		{
+			if (!Model.PasswordLocked)
+			{
+				if (!await _manager.PrepareFenceLockAsync())
+				{
+					return;
+				}
+				Model.PasswordLocked = true;
+				Log.Info($"分区「{Model.Title}」上了密码锁");
+			}
+			else
+			{
+				if (IsLockedAway && !await VerifyLockAsync("取消密码锁", $"验证后取消「{Model.Title}」的密码锁。"))
+				{
+					return;
+				}
+				Model.PasswordLocked = false;
+				Log.Info($"分区「{Model.Title}」取消了密码锁");
+			}
+			_unlocked = false;
+			ApplyPasswordLock();
+			_manager.SaveSoon();
+		}
+		catch (Exception ex)
+		{
+			Log.Error("开关分区密码锁失败", ex);
+			MessageDialog.Show("密码锁", $"开关密码锁时出错：{ex.Message}", "确定");
+		}
+	}
+
 	void LockCover_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
 	{
 		e.Handled = true;
-		if (!IsLockedAway || !PasswordDialog.Verify("解锁分区", $"输入密码查看「{Model.Title}」里的内容。", Settings.FenceLockPassword!))
+		UnlockByUser();
+	}
+
+	/// <summary>
+	/// 锁着时在内容区右键：弹分区菜单（不弹映射文件夹的系统背景菜单，那里的粘贴、新建会绕过锁往文件夹里放东西）。
+	/// </summary>
+	void LockCover_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+	{
+		e.Handled = true;
+		ShowFenceMenu(NativeMethods.GetCursorPos());
+	}
+
+	/// <summary>
+	/// 标题栏的锁按钮：锁着时验证后露出内容，解锁着时立即锁上。
+	/// </summary>
+	void LockButton_Click(object sender, RoutedEventArgs e)
+	{
+		if (IsLockedAway)
 		{
+			UnlockByUser();
+		}
+		else
+		{
+			Relock();
+		}
+	}
+
+	/// <summary>
+	/// 点锁着的分区或锁按钮：通过验证就露出内容，之后卷起或鼠标离开分区时重新锁上。
+	/// </summary>
+	async void UnlockByUser()
+	{
+		try
+		{
+			// 验证框开着时又点了别的分区，只解开最后点的那个（见 FenceManager.VerifyFenceLockAsync），提示里不写分区名
+			if (!IsLockedAway || !await VerifyLockAsync("解锁分区", "验证后查看分区里的内容。"))
+			{
+				return;
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Error("验证分区密码锁失败", ex);
+			MessageDialog.Show("解锁分区", $"验证时出错：{ex.Message}", "确定");
 			return;
 		}
 		_unlocked = true;
 		ApplyPasswordLock();
 		_relockGraceUntil = DateTime.Now.AddSeconds(5);
+		_relockTimer.Interval = RelockDelay;
 		RestartTimer(_relockTimer);
 	}
+
+	/// <summary>
+	/// 鼠标离开分区后多久重新锁上（设置「隐私模式」页，0 秒时离开就锁，计时器最短按 0.1 秒查一次）。
+	/// </summary>
+	TimeSpan RelockDelay => TimeSpan.FromSeconds(Math.Max(0.1, Settings.FenceRelockSeconds));
 
 	/// <summary>
 	/// 重新锁上（卷起、鼠标离开时）。
@@ -4621,8 +4806,14 @@ internal partial class FenceWindow : Window
 	void RelockTimer_Tick(object? sender, EventArgs e)
 	{
 		_relockTimer.Stop();
-		// 鼠标还在分区上、正在拖动或调整大小、菜单开着、拖放或重命名进行中、刚解锁的宽限期内：过会儿再看
-		if (GetBounds().Contains(NativeMethods.GetCursorPos()) || _inSizeMove || _menuOpen || _dragInside || IsEditing() || DateTime.Now < _relockGraceUntil)
+		bool inside = GetBounds().Contains(NativeMethods.GetCursorPos());
+		// 鼠标回到过分区，宽限就结束：之后离开按设置的时长锁上（以前一直等满 5 秒，解锁后第一次移出不锁，Max 实测）
+		if (inside)
+		{
+			_relockGraceUntil = DateTime.MinValue;
+		}
+		// 鼠标还在分区上、正在拖动或调整大小、菜单开着、拖放或重命名进行中、刚解锁还没移回分区的宽限期内：过会儿再看
+		if (inside || _inSizeMove || _menuOpen || _dragInside || IsEditing() || DateTime.Now < _relockGraceUntil)
 		{
 			if (_unlocked)
 			{
@@ -4936,7 +5127,8 @@ internal partial class FenceWindow : Window
 	{
 		base.OnPreviewKeyDown(e);
 		_clickRename.Cancel();
-		if (e.Handled || e.OriginalSource is TextBox)
+		// 锁着时不响应粘贴、删除、全选等按键
+		if (e.Handled || e.OriginalSource is TextBox || IsLockedAway)
 		{
 			return;
 		}

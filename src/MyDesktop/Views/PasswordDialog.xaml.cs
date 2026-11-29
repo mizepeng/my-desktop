@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using MyDesktop.Core;
 using MyDesktop.Native;
 using static MyDesktop.Native.NativeMethods;
@@ -23,9 +25,14 @@ internal partial class PasswordDialog : Window
 		MaxHeight = work.Height / scale;
 		Loaded += (_, _) =>
 		{
+			// 点的是分区（不抢前台），系统不让新窗口直接到前台，输入框拿不到键盘焦点、还要再点一下（Max 实测）：强制切到前台
+			NativeMethods.ForceForegroundWindow(new WindowInteropHelper(this).Handle);
 			Activate();
 			(CurrentBox.Visibility == Visibility.Visible ? CurrentBox : NewBox).Focus();
+			UpdateCapsLock();
 		};
+		Activated += (_, _) => UpdateCapsLock();
+		PreviewKeyUp += (_, _) => UpdateCapsLock();
 	}
 
 	/// <summary>
@@ -97,6 +104,8 @@ internal partial class PasswordDialog : Window
 		_result = FenceLockPassword.Hash(NewBox.Password);
 		Close();
 	}
+
+	void UpdateCapsLock() => CapsLockText.Visibility = Keyboard.IsKeyToggled(Key.CapsLock) ? Visibility.Visible : Visibility.Collapsed;
 
 	void ShowError(string text, PasswordBox box)
 	{

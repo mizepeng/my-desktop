@@ -242,16 +242,16 @@
 					<Border Style="{StaticResource Card}">
 						<CheckBox x:Name="ShowTitleBarsBox" Click="AutoHide_Changed">
 							<StackPanel>
-								<TextBlock Text="展开的分区显示标题栏" />
-								<TextBlock Style="{StaticResource Hint}" Text="关掉后标题栏平时藏起来，图标占满整个分区；鼠标移到标题栏原来的位置时浮出来，照常拖动、双击卷起、打开菜单。卷起的分区仍显示收起的那一条。单个分区可在分区菜单「标题栏」里另外设置" />
+								<TextBlock Text="显示分区标题栏" />
+								<TextBlock Style="{StaticResource Hint}" Text="总开关，默认开启。关掉后标题栏一直藏着（卷起后也一样），图标占满整个分区；按住 Alt 在分区里拖动来移动它，右键空白处打开分区菜单，按速览快捷键时露出来。单个分区可在分区菜单「卷起与标题栏 → 标题栏」里另外设置" />
 							</StackPanel>
 						</CheckBox>
 					</Border>
 					<Border Style="{StaticResource Card}">
 						<CheckBox x:Name="AutoHideBox" Click="AutoHide_Changed">
 							<StackPanel>
-								<TextBlock Text="卷起的分区自动隐藏" />
-								<TextBlock Style="{StaticResource Hint}" Text="连标题栏也藏起来，鼠标移到原来那一条的位置时再展开；单个分区可在分区菜单「卷起后自动隐藏」里另外设置" />
+								<TextBlock Text="卷起的分区自动隐藏标题栏" />
+								<TextBlock Style="{StaticResource Hint}" Text="显示标题栏时才可以设置：卷起后连收起的那一条标题栏也藏起来，鼠标移到原来的位置时再展开，按速览快捷键时露出来。单个分区可在分区菜单「卷起与标题栏 → 卷起后自动隐藏标题栏」里另外设置" />
 							</StackPanel>
 						</CheckBox>
 					</Border>
@@ -622,7 +622,24 @@
 							</StackPanel>
 						</DockPanel>
 					</Border>
-					<!-- 分区密码锁：和隐私模式的开关无关，上了锁的分区一直锁着；密码不随「恢复默认」清掉 -->
+					<!-- 分区密码锁：和隐私模式的开关无关，上了锁的分区一直锁着；密码、解锁方式不随「恢复默认」改掉 -->
+					<Border Style="{StaticResource Card}">
+						<DockPanel>
+							<ComboBox x:Name="FenceLockMethodBox"
+									Width="170"
+									VerticalAlignment="Center"
+									DockPanel.Dock="Right"
+									SelectionChanged="FenceLockMethodBox_SelectionChanged">
+								<ComboBoxItem Content="密码" />
+								<ComboBoxItem x:Name="FenceLockHelloItem" Content="Windows Hello" />
+							</ComboBox>
+							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+								<TextBlock Text="分区密码锁的解锁方式" />
+								<TextBlock Style="{StaticResource Hint}" Text="Windows Hello 用 PIN、指纹或人脸验证，验证框由系统显示；选它时密码是可选的备用，Hello 用不了时改用密码解锁" />
+								<TextBlock x:Name="FenceLockHelloStatus" Style="{StaticResource Hint}" Foreground="{DynamicResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+							</StackPanel>
+						</DockPanel>
+					</Border>
 					<Border Style="{StaticResource Card}">
 						<DockPanel>
 							<StackPanel VerticalAlignment="Center" DockPanel.Dock="Right" Orientation="Horizontal">
@@ -631,8 +648,21 @@
 							</StackPanel>
 							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
 								<TextBlock Text="分区密码锁" />
-								<TextBlock Style="{StaticResource Hint}" Text="在分区的右键菜单里勾选「密码锁」，这个分区要输入密码才显示里面的图标，卷起或鼠标离开分区后自动重新锁上，速览也搜不到它里面的图标；所有分区共用一个密码，配置里只存校验值、不存密码。清除密码会取消所有分区的密码锁" />
+								<TextBlock Style="{StaticResource Hint}" Text="在分区的右键菜单里勾选「密码锁」，这个分区要验证后才显示里面的图标，卷起或鼠标离开分区后自动重新锁上，速览也搜不到它里面的图标；所有分区共用一个密码，配置里只存校验值、不存密码。用密码解锁时，清除密码会取消所有分区的密码锁" />
 								<TextBlock x:Name="FenceLockStatus" Style="{StaticResource Hint}" />
+							</StackPanel>
+						</DockPanel>
+					</Border>
+					<Border Style="{StaticResource Card}">
+						<DockPanel>
+							<ComboBox x:Name="FenceRelockBox"
+									Width="170"
+									VerticalAlignment="Center"
+									DockPanel.Dock="Right"
+									SelectionChanged="FenceRelockBox_SelectionChanged" />
+							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+								<TextBlock Text="鼠标离开后多久重新锁上" />
+								<TextBlock Style="{StaticResource Hint}" Text="解锁的分区在鼠标离开这么久之后重新锁上；卷起分区时总是立即锁上" />
 							</StackPanel>
 						</DockPanel>
 					</Border>

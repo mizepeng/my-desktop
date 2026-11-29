@@ -139,6 +139,8 @@ internal partial class SettingsWindow : Window
 		CollapseDelaySlider.Value = Settings.CollapseDelay;
 		ShowTitleBarsBox.IsChecked = Settings.ShowTitleBars;
 		AutoHideBox.IsChecked = Settings.AutoHide;
+		// 标题栏总开关关着时卷起后本来就藏起来，这一项不起作用
+		AutoHideBox.IsEnabled = Settings.ShowTitleBars;
 		AutoHideLineBox.IsChecked = Settings.AutoHideShowLine;
 		UpdateAutoHideLineColor();
 		AutoHideRevealDelaySlider.Value = Settings.AutoHideRevealDelay;
@@ -341,13 +343,116 @@ internal partial class SettingsWindow : Window
 		LoadFenceLock();
 	}
 
+	// 正在按设置摆解锁方式的下拉框，这时的选择变化不当成用户操作
+	bool _fenceLockLoading;
+
 	void LoadFenceLock()
 	{
 		bool hasPassword = Settings.FenceLockPassword != null;
-		FenceLockPasswordButton.Content = hasPassword ? "修改密码" : "设置密码";
+		bool hello = Settings.FenceLockMethod == FenceLockMethod.WindowsHello;
+		FenceLockPasswordButton.Content = hasPassword ? hello ? "修改备用密码" : "修改密码" : hello ? "设置备用密码" : "设置密码";
 		ClearFenceLockPasswordButton.IsEnabled = hasPassword;
 		int locked = Settings.Fences.Count(f => f.PasswordLocked);
-		FenceLockStatus.Text = !hasPassword ? "还没设密码" : locked == 0 ? "已设密码，还没有分区上锁" : $"已设密码，{locked} 个分区上了密码锁";
+		string lockedText = locked == 0 ? "还没有分区上锁" : $"{locked} 个分区上了密码锁";
+		FenceLockStatus.Text = hello ? $"用 Windows Hello 解锁，{(hasPassword ? "设了备用密码" : "没设备用密码")}，{lockedText}"
+				: !hasPassword ? "还没设密码" : $"已设密码，{lockedText}";
+		_fenceLockLoading = true;
+		FenceLockMethodBox.SelectedIndex = (int)Settings.FenceLockMethod;
+		// 配置里手动改成了列表里没有的秒数时，按原值加一项显示
+		var delays = RelockDelays.ToList();
+		if (!delays.Contains(Settings.FenceRelockSeconds))
+		{
+			delays.Add(Settings.FenceRelockSeconds);
+			delays.Sort();
+		}
+		FenceRelockBox.ItemsSource = delays.Select(RelockDelayText).ToList();
+		FenceRelockBox.Tag = delays;
+		FenceRelockBox.SelectedIndex = delays.IndexOf(Settings.FenceRelockSeconds);
+		_fenceLockLoading = false;
+		CheckWindowsHello();
+	}
+
+	/// <summary>
+	/// 看这台电脑上 Windows Hello 能不能用：没设置（很多用户没开）、没有设备、被策略禁用时选项灰掉并写出原因；
+	/// 已经选了 Hello 却用不了时提示会改用备用密码（或者没法解锁）。
+	/// </summary>
+	async void CheckWindowsHello()
+	{
+		WindowsHello.Availability availability;
+		try
+		{
+			availability = await WindowsHello.CheckAvailabilityAsync();
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("检查 Windows Hello 是否可用失败", ex);
+			FenceLockHelloItem.IsEnabled = Settings.FenceLockMethod == FenceLockMethod.WindowsHello;
+			ShowHelloStatus($"检查 Windows Hello 时出错：{ex.Message}");
+			return;
+		}
+		bool available = availability == WindowsHello.Availability.Available;
+		// 已经选着 Hello 的不灰掉，免得下拉框里当前选项变成不可选
+		FenceLockHelloItem.IsEnabled = available || Settings.FenceLockMethod == FenceLockMethod.WindowsHello;
+		if (available)
+		{
+			ShowHelloStatus(null);
+		}
+		else if (Settings.FenceLockMethod == FenceLockMethod.WindowsHello)
+		{
+			ShowHelloStatus(Settings.FenceLockPassword != null
+					? $"Windows Hello 现在用不了：{WindowsHello.Describe(availability)}，解锁时会改用备用密码"
+					: $"Windows Hello 现在用不了：{WindowsHello.Describe(availability)}，又没设备用密码，上了锁的分区暂时打不开");
+		}
+		else
+		{
+			ShowHelloStatus($"Windows Hello 不可选：{WindowsHello.Describe(availability)}");
+		}
+	}
+
+	void ShowHelloStatus(string? text)
+	{
+		FenceLockHelloStatus.Text = text ?? string.Empty;
+		FenceLockHelloStatus.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+	}
+
+	// 「鼠标离开后多久重新锁上」的选项（秒）
+	static readonly double[] RelockDelays = [0, 1, 3, 5, 10, 30, 60, 300];
+
+	static string RelockDelayText(double seconds) => seconds switch
+	{
+		0 => "离开就锁",
+		>= 60 when seconds % 60 == 0 => $"{seconds / 60:0} 分钟",
+		_ => $"{seconds:0.#} 秒",
+	};
+
+	void FenceRelockBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (_fenceLockLoading || FenceRelockBox.SelectedIndex < 0 || FenceRelockBox.Tag is not List<double> delays)
+		{
+			return;
+		}
+		Settings.FenceRelockSeconds = delays[FenceRelockBox.SelectedIndex];
+		Log.Info($"分区密码锁：鼠标离开后 {Settings.FenceRelockSeconds} 秒重新锁上");
+		_manager.SaveSoon();
+	}
+
+	async void FenceLockMethodBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+	{
+		if (_fenceLockLoading || FenceLockMethodBox.SelectedIndex < 0)
+		{
+			return;
+		}
+		try
+		{
+			await _manager.SetFenceLockMethodAsync((FenceLockMethod)FenceLockMethodBox.SelectedIndex, new WindowInteropHelper(this).Handle);
+		}
+		catch (Exception ex)
+		{
+			Log.Error("更换分区密码锁的解锁方式失败", ex);
+			MessageDialog.Show("解锁方式", $"更换时出错：{ex.Message}", "确定");
+		}
+		// 没换成（取消、验证没通过、Hello 用不了）时下拉框回到原来的选项
+		LoadFenceLock();
 	}
 
 	void FenceLockPasswordButton_Click(object sender, RoutedEventArgs e)
@@ -648,6 +753,7 @@ internal partial class SettingsWindow : Window
 		}
 		Settings.ShowTitleBars = ShowTitleBarsBox.IsChecked == true;
 		Settings.AutoHide = AutoHideBox.IsChecked == true;
+		AutoHideBox.IsEnabled = Settings.ShowTitleBars;
 		Settings.AutoHideShowLine = AutoHideLineBox.IsChecked == true;
 		_manager.ApplyAutoHide();
 		_manager.SaveSoon();
@@ -1060,6 +1166,7 @@ internal partial class SettingsWindow : Window
 				Settings.PrivacyTitles = defaults.PrivacyTitles;
 				Settings.PrivacyReveal = defaults.PrivacyReveal;
 				Settings.PrivacyHotkey = defaults.PrivacyHotkey;
+				Settings.FenceRelockSeconds = defaults.FenceRelockSeconds;
 				_manager.SetPrivacyMode(defaults.PrivacyMode);
 				_manager.ApplyPrivacy();
 				break;

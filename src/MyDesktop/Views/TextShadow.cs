@@ -89,6 +89,10 @@ internal sealed class TextShadow : Decorator
 	TextBlock? _gdiText;
 	GdiText.Result? _gdi;
 	GdiText.Request? _gdiRequest;
+	// GDI 画法上次贴位图时自己到窗口根的变换和正文在根上的范围：标题的这两样变了（标题栏换边、竖放转 90°、旁边的图标出现）要重画
+	Matrix _gdiPlacedTransform;
+	Rect _gdiPlacedBounds;
+	bool _watchingLayout;
 	// 隐私模式：被打码的正文、画好的模糊位图和画它时的参数
 	TextBlock? _obscured;
 	BitmapSource? _blur;
@@ -260,6 +264,7 @@ internal sealed class TextShadow : Decorator
 					_gdiText.ClearValue(ClipProperty);
 				}
 				_gdiText.IsVisibleChanged -= GdiText_IsVisibleChanged;
+				WatchLayout(false);
 				ClearValue(GdiTextProperty);
 				ClearValue(GdiOpacityProperty);
 				ClearValue(GdiForegroundProperty);
@@ -276,6 +281,8 @@ internal sealed class TextShadow : Decorator
 				SetBinding(GdiForegroundProperty, new Binding(nameof(TextBlock.Foreground)) { Source = text });
 				// 位图按物理像素一比一贴上去，不插值
 				RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.NearestNeighbor);
+				// 只有标题会换边、转向；名称很多，不为它们每次布局都检查
+				WatchLayout(IsTitle);
 			}
 		}
 		if (text == null)
@@ -287,6 +294,53 @@ internal sealed class TextShadow : Decorator
 	}
 
 	void GdiText_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => InvalidateVisual();
+
+	void WatchLayout(bool watch)
+	{
+		if (watch == _watchingLayout)
+		{
+			return;
+		}
+		_watchingLayout = watch;
+		if (watch)
+		{
+			LayoutUpdated += OnLayoutUpdated;
+		}
+		else
+		{
+			LayoutUpdated -= OnLayoutUpdated;
+		}
+	}
+
+	/// <summary>
+	/// 标题的位置或方向变了但自己大小没变时，WPF 不会重画：位图还贴在原来的位置（拖到屏幕边换成竖放标题栏、再拖回来后文字错位，Max 实测）。
+	/// </summary>
+	void OnLayoutUpdated(object? sender, EventArgs e)
+	{
+		if (_obscured != null || GdiPlacement() is not var (transform, bounds))
+		{
+			return;
+		}
+		if (transform != _gdiPlacedTransform || bounds != _gdiPlacedBounds)
+		{
+			InvalidateVisual();
+		}
+	}
+
+	/// <summary>
+	/// 自己到窗口根的变换和正文在根上的范围；正文没显示、没有文字或还没排版时为 null（这时 OnRender 也不画）。
+	/// </summary>
+	(Matrix Transform, Rect Bounds)? GdiPlacement()
+	{
+		var text = _gdiText;
+		if (text == null || !text.IsVisible || string.IsNullOrEmpty(text.Text) || text.ActualWidth <= 0 || text.ActualHeight <= 0
+				|| PresentationSource.FromVisual(this)?.RootVisual is not Visual root || !root.IsAncestorOf(this)
+				|| TransformToAncestor(root) is not Transform transform)
+		{
+			return null;
+		}
+		return (transform.Value, text.TransformToAncestor(root).TransformBounds(new Rect(text.RenderSize)));
+	}
 
 	/// <summary>
 	/// 隐私模式的打码状态变了（Privacy 的附加属性、IsTitle）：进出打码，副本跟着摘掉或加回。
@@ -389,16 +443,17 @@ internal sealed class TextShadow : Decorator
 			return;
 		}
 		var text = _gdiText;
-		if (text == null || !text.IsVisible || string.IsNullOrEmpty(text.Text) || text.ActualWidth <= 0 || text.ActualHeight <= 0
-				|| PresentationSource.FromVisual(this)?.RootVisual is not Visual root)
+		if (text == null || GdiPlacement() is not var (transform, bounds) || !transform.HasInverse)
 		{
 			return;
 		}
+		_gdiPlacedTransform = transform;
+		_gdiPlacedBounds = bounds;
 		double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-		var origin = text.TransformToAncestor(root).Transform(default);
-		var self = TransformToAncestor(root).Transform(default);
-		int left = (int)Math.Round(origin.X * scale);
-		int top = (int)Math.Round(origin.Y * scale);
+		// 按正文在窗口根上的左上角对齐到物理像素：竖放的标题栏整体转了 90°、竖排标题再转回来，正文在根上是正立的，
+		// 自己却是转着的，所以位图在根的坐标里贴（下面压一个自己到根的逆变换），不能按自己的坐标算偏移
+		int left = (int)Math.Round(bounds.X * scale);
+		int top = (int)Math.Round(bounds.Y * scale);
 		double lineHeight = double.IsNaN(text.LineHeight) || text.LineHeight <= 0 ? text.FontSize * 4 / 3 : text.LineHeight;
 		// 阴影照资源管理器桌面的样子，不用 WPF 画法的模糊参数和描边
 		var shadow = Shadow == null ? null : GdiText.ExplorerShadow(scale);
@@ -418,15 +473,19 @@ internal sealed class TextShadow : Decorator
 		{
 			return;
 		}
+		var toLocal = transform;
+		toLocal.Invert();
+		dc.PushTransform(new MatrixTransform(toLocal));
 		if (opacity < 1)
 		{
 			dc.PushOpacity(opacity);
 		}
-		dc.DrawImage(bitmap, new Rect((left - pad) / scale - self.X, (top - pad) / scale - self.Y, bitmap.PixelWidth / scale, bitmap.PixelHeight / scale));
+		dc.DrawImage(bitmap, new Rect((left - pad) / scale, (top - pad) / scale, bitmap.PixelWidth / scale, bitmap.PixelHeight / scale));
 		if (opacity < 1)
 		{
 			dc.Pop();
 		}
+		dc.Pop();
 	}
 
 	/// <summary>

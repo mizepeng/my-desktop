@@ -353,8 +353,9 @@
 						</local:TextShadow>
 						<!-- 映射分区进入子文件夹后的标题：每一级都能点，点了回到那一级（内容在代码里按路径生成）；左边抵消每一级的内边距，文字和标题对齐 -->
 						<local:BreadcrumbPanel x:Name="Breadcrumb" Grid.Column="1" Margin="-5,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
-						<!-- 左右收起时的竖排标题：标题栏整体旋转 90°，这里再转回来，每个字一行、正立 -->
-						<local:TextShadow Grid.Column="1" Shadow="{DynamicResource TextShadow}" IsTitle="True">
+						<!-- 左右收起时的竖排标题：标题栏整体旋转 90°，这里再转回来，每个字一行、正立。
+							不用 GDI 画法：GDI 位图贴在转过的坐标里会被转倒、裁掉（贴左边缘时标题错乱，Max 实测），竖排就用 WPF 画 -->
+						<local:TextShadow Grid.Column="1" Shadow="{DynamicResource TextShadow}" IsTitle="True" local:TextShadow.UseGdi="False">
 							<TextBlock x:Name="VerticalTitleText"
 									HorizontalAlignment="Left"
 									VerticalAlignment="Center"
@@ -416,7 +417,8 @@
 														TextTrimming="CharacterEllipsis"
 														Foreground="{DynamicResource FenceForeground}" />
 											</local:TextShadow>
-											<local:TextShadow Shadow="{DynamicResource TextShadow}" IsTitle="True">
+											<!-- 竖排标签和竖排标题一样不用 GDI 画法 -->
+											<local:TextShadow Shadow="{DynamicResource TextShadow}" IsTitle="True" local:TextShadow.UseGdi="False">
 												<TextBlock x:Name="TabVerticalText"
 														HorizontalAlignment="Left"
 														VerticalAlignment="Center"
@@ -507,6 +509,8 @@
 									Text="筛选（支持拼音、首字母）" />
 						</Grid>
 						<StackPanel x:Name="TitleButtons" Grid.Column="2" Orientation="Horizontal" Opacity="0">
+							<!-- 上了密码锁的分区：锁着时点一下验证，解锁后点一下立即锁上 -->
+							<Button x:Name="LockButton" Style="{StaticResource FenceTitleButton}" Content="&#xE72E;" Visibility="Collapsed" Click="LockButton_Click" />
 							<Button x:Name="FilterButton" Style="{StaticResource FenceTitleButton}" Content="&#xE721;" ToolTip="筛选（Ctrl+F）" Visibility="Collapsed" Click="FilterButton_Click" />
 							<Button x:Name="RollButton" Style="{StaticResource FenceTitleButton}" Content="&#xE70E;" ToolTip="卷起" Click="RollButton_Click" />
 							<Button x:Name="MenuButton" Style="{StaticResource FenceTitleButton}" Content="&#xE712;" ToolTip="分区菜单" Click="MenuButton_Click" />
@@ -596,17 +600,21 @@
 							IsHitTestVisible="False"
 							Text="拖放文件到这里"
 							Foreground="{DynamicResource FenceForeground}" />
-					<!-- 上了密码锁、还没解锁时盖住内容（图标列表收起），点一下输入密码 -->
+					<!-- 上了密码锁、还没解锁时盖住内容（图标列表收起），只留一个锁图标，点一下验证 -->
 					<Border x:Name="LockCover"
 							Grid.RowSpan="2"
 							Background="Transparent"
 							Cursor="Hand"
 							Visibility="Collapsed"
-							MouseLeftButtonUp="LockCover_MouseLeftButtonUp">
-						<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.7">
-							<TextBlock HorizontalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="28" Foreground="{DynamicResource FenceForeground}" Text="&#xE72E;" />
-							<TextBlock Margin="12,8,12,0" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource FenceForeground}" Text="已上锁，点击输入密码" />
-						</StackPanel>
+							MouseLeftButtonUp="LockCover_MouseLeftButtonUp"
+							MouseRightButtonUp="LockCover_MouseRightButtonUp">
+						<TextBlock HorizontalAlignment="Center"
+								VerticalAlignment="Center"
+								Opacity="0.7"
+								FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+								FontSize="28"
+								Foreground="{DynamicResource FenceForeground}"
+								Text="&#xE72E;" />
 					</Border>
 					<Canvas Grid.RowSpan="2" IsHitTestVisible="False">
 						<!-- 拖动调整顺序时的插入位置 -->

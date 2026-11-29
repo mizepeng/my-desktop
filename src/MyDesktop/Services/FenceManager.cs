@@ -245,8 +245,8 @@ internal sealed class FenceManager
 				WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 		_privacyForegroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _privacyForegroundCallback, 0, 0,
 				WINEVENT_OUTOFCONTEXT);
-		// 上了密码锁的分区却没有密码（配置被手动改过）：没法验证，取消这些分区的密码锁，记进日志
-		if (Settings.FenceLockPassword == null && Settings.Fences.Any(f => f.PasswordLocked))
+		// 用密码解锁、上了密码锁的分区却没有密码（配置被手动改过）：没法验证，取消这些分区的密码锁，记进日志
+		if (Settings.FenceLockMethod == FenceLockMethod.Password && Settings.FenceLockPassword == null && Settings.Fences.Any(f => f.PasswordLocked))
 		{
 			Log.Warn("配置里没有分区密码锁的密码，取消了各分区的密码锁");
 			foreach (var model in Settings.Fences)
@@ -2472,7 +2472,7 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
-	/// 分区菜单「外观应用到所有分区」：确认后把这个分区的颜色、不透明度、背景效果、边框、图标大小和图标名称（含「跟随默认外观」）
+	/// 分区菜单「外观应用到所有分区」：确认后把这个分区的颜色、不透明度、背景效果、边框、图标大小和图标名称（含「跟随全局」）
 	/// 照搬到其他所有分区，不动位置、大小、名称和内容；照搬前先备份配置。
 	/// </summary>
 	public void ApplyAppearanceToAll(FenceWindow source)
@@ -2517,7 +2517,7 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
-	/// 清除各分区单独设置的颜色、不透明度、背景效果、边框、图标大小和图标名称，统一跟随默认外观。
+	/// 清除各分区单独设置的颜色、不透明度、背景效果、边框、图标大小和图标名称，统一跟随全局。
 	/// </summary>
 	public void ResetAllAppearance()
 	{
@@ -2854,13 +2854,234 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
+	/// 给分区上密码锁之前：用密码解锁时还没设密码就先设一个；用 Windows Hello 时确认它能用，用不了又没有备用密码就不能上锁。
+	/// 返回能不能上锁。
+	/// </summary>
+	public async Task<bool> PrepareFenceLockAsync()
+	{
+		if (Settings.FenceLockMethod == FenceLockMethod.Password)
+		{
+			if (Settings.FenceLockPassword != null)
+			{
+				return true;
+			}
+			var stored = PasswordDialog.AskNew("设置分区密码",
+					"上了密码锁的分区要输入这个密码才显示里面的图标，卷起或鼠标离开后自动重新锁上。所有分区共用这一个密码，可以在设置的「隐私模式」页修改，也可以改用 Windows Hello 解锁。", null);
+			if (stored == null)
+			{
+				return false;
+			}
+			Settings.FenceLockPassword = stored;
+			Log.Info("设置了分区密码锁的密码");
+			SaveSoon();
+			return true;
+		}
+		var availability = await WindowsHello.CheckAvailabilityAsync();
+		if (availability == WindowsHello.Availability.Available || Settings.FenceLockPassword != null)
+		{
+			return true;
+		}
+		Log.Warn($"上密码锁失败：解锁方式是 Windows Hello，但{WindowsHello.Describe(availability)}，也没有备用密码");
+		MessageDialog.Show("没法上锁", $"解锁方式选的是 Windows Hello，但{WindowsHello.Describe(availability)}，也没有设备用密码，上了锁就打不开了。\n\n可以在 Windows 设置里设置 Windows Hello，或者在 MyDesktop 设置的「隐私模式」页改用密码解锁、设一个备用密码。", "确定");
+		return false;
+	}
+
+	/// <summary>
+	/// 验证分区密码锁：按设置用密码或 Windows Hello。
+	/// Windows Hello 用不了（没设 PIN、没有设备、被策略禁用、设备正忙）时说明原因：设了备用密码就改用密码，没设就验证不了。返回是否通过。
+	/// </summary>
+	public async Task<bool> VerifyFenceLockAsync(FenceWindow requester, string title, string message)
+	{
+		_verifyTarget = requester;
+		if (Settings.FenceLockMethod == FenceLockMethod.Password)
+		{
+			return PasswordDialog.Verify(title, message, Settings.FenceLockPassword!);
+		}
+		// 系统的 Hello 验证框没法由程序关掉（取消异步操作、关掉它所属的窗口都关不掉，实测），
+		// 所以开着时再点别的分区不再弹第二个，共用这一个；验证通过只解开最后点的那个分区。
+		// 点别的分区时验证框失去了焦点，点击处理完后把它找回前台，接着就能输 PIN（Max 要求）
+		if (_helloVerify != null)
+		{
+			_dispatcher.BeginInvoke(FocusHelloDialog, DispatcherPriority.Input);
+		}
+		var verify = _helloVerify ??= VerifyWithHelloAsync(title, message);
+		bool verified;
+		try
+		{
+			verified = await verify;
+		}
+		finally
+		{
+			if (_helloVerify == verify)
+			{
+				_helloVerify = null;
+			}
+		}
+		return verified && _verifyTarget == requester;
+	}
+
+	// 正在进行的 Windows Hello 验证；最后点的、验证通过后要解开的分区；验证框所属的临时窗口
+	Task<bool>? _helloVerify;
+	FenceWindow? _verifyTarget;
+	IntPtr _helloOwner;
+
+	/// <summary>
+	/// 正在等验证框的分区又被点了（第三次及以后的点击）：验证通过后改成解开它，并把验证框找回前台。
+	/// </summary>
+	public void RetargetVerification(FenceWindow requester)
+	{
+		if (_helloVerify == null)
+		{
+			return;
+		}
+		_verifyTarget = requester;
+		_dispatcher.BeginInvoke(FocusHelloDialog, DispatcherPriority.Input);
+	}
+
+	/// <summary>
+	/// 把正开着的 Hello 验证框（系统进程的窗口，挂在 _helloOwner 名下）切回前台，键盘焦点回到它的 PIN 输入框。
+	/// </summary>
+	void FocusHelloDialog()
+	{
+		if (_helloOwner == IntPtr.Zero)
+		{
+			return;
+		}
+		IntPtr dialog = IntPtr.Zero;
+		EnumWindows((hwnd, _) =>
+		{
+			if (IsWindowVisible(hwnd) && GetWindow(hwnd, GW_OWNER) == _helloOwner)
+			{
+				dialog = hwnd;
+				return false;
+			}
+			return true;
+		}, IntPtr.Zero);
+		if (dialog == IntPtr.Zero)
+		{
+			Log.Warn("没找到正开着的 Windows Hello 验证框，没法切回前台");
+			return;
+		}
+		if (!ForceForegroundWindow(dialog))
+		{
+			Log.Warn("把 Windows Hello 验证框切回前台失败");
+		}
+	}
+
+	async Task<bool> VerifyWithHelloAsync(string title, string message)
+	{
+		string reason;
+		var availability = await WindowsHello.CheckAvailabilityAsync();
+		if (availability == WindowsHello.Availability.Available)
+		{
+			WindowsHello.Result result;
+			// 验证框不挂在分区上：分区在桌面层（普通窗口最下面），挂在它名下的验证框跟着落到下面、和分区叠在一起（实测）。
+			// 挂在一个临时的、看不见的置顶小窗口上，验证框就在所有窗口上面；也免得系统进程的窗口和分区窗口建立跨进程的所属关系
+			var owner = CreateVerifyOwner();
+			_helloOwner = new WindowInteropHelper(owner).Handle;
+			try
+			{
+				result = await WindowsHello.RequestVerificationAsync(_helloOwner, message);
+			}
+			finally
+			{
+				_helloOwner = IntPtr.Zero;
+				owner.Close();
+			}
+			Log.Info($"Windows Hello 验证：{WindowsHello.Describe(result)}");
+			// 用户自己取消、或者失败次数太多：就是没通过，不再换成密码
+			if (result is WindowsHello.Result.Verified or WindowsHello.Result.Canceled or WindowsHello.Result.RetriesExhausted)
+			{
+				return result == WindowsHello.Result.Verified;
+			}
+			reason = WindowsHello.Describe(result);
+		}
+		else
+		{
+			reason = WindowsHello.Describe(availability);
+		}
+		Log.Warn($"Windows Hello 用不了：{reason}；{(Settings.FenceLockPassword != null ? "改用备用密码" : "没有备用密码")}");
+		if (Settings.FenceLockPassword is string stored)
+		{
+			return PasswordDialog.Verify(title, $"Windows Hello 现在用不了（{reason}），请输入备用密码。", stored);
+		}
+		MessageDialog.Show(title, $"Windows Hello 现在用不了：{reason}。\n\n设置好 Windows Hello 后再试；或者在 MyDesktop 设置的「隐私模式」页设一个备用密码，用密码解锁。", "确定");
+		return false;
+	}
+
+	/// <summary>
+	/// Windows Hello 验证框的所属窗口：鼠标所在显示器工作区正中的 1×1 透明置顶窗口，不进任务栏。用完由调用方关掉。
+	/// </summary>
+	static Window CreateVerifyOwner()
+	{
+		var (work, scale) = GetMonitorWorkArea(MonitorFromPoint(NativeMethods.GetCursorPos(), MONITOR_DEFAULTTONEAREST));
+		var owner = new Window
+		{
+			Title = "MyDesktop",
+			WindowStyle = WindowStyle.None,
+			AllowsTransparency = true,
+			Background = Brushes.Transparent,
+			ResizeMode = ResizeMode.NoResize,
+			ShowInTaskbar = false,
+			Topmost = true,
+			WindowStartupLocation = WindowStartupLocation.Manual,
+			Width = 1,
+			Height = 1,
+			Left = (work.Left + work.Width / 2) / scale,
+			Top = (work.Top + work.Height / 2) / scale,
+		};
+		owner.Show();
+		return owner;
+	}
+
+	/// <summary>
+	/// 在设置里换分区密码锁的解锁方式。换成 Windows Hello：先确认它能用，并当场验证一次；换成密码：还没设密码就先设一个。返回是否换了。
+	/// </summary>
+	public async Task<bool> SetFenceLockMethodAsync(FenceLockMethod method, IntPtr owner)
+	{
+		if (method == Settings.FenceLockMethod)
+		{
+			return false;
+		}
+		switch (method)
+		{
+			case FenceLockMethod.WindowsHello:
+				var availability = await WindowsHello.CheckAvailabilityAsync();
+				if (availability != WindowsHello.Availability.Available)
+				{
+					MessageDialog.Show("Windows Hello 用不了", $"{WindowsHello.Describe(availability)}。可以在 Windows 设置 → 账户 → 登录选项里设置 PIN、指纹或人脸。", "确定");
+					return false;
+				}
+				var result = await WindowsHello.RequestVerificationAsync(owner, "验证一次，之后分区密码锁用 Windows Hello 解锁");
+				if (result != WindowsHello.Result.Verified)
+				{
+					Log.Info($"改用 Windows Hello 解锁未完成：{WindowsHello.Describe(result)}");
+					return false;
+				}
+				break;
+			case FenceLockMethod.Password:
+				if (Settings.FenceLockPassword == null && !ChangeFenceLockPassword())
+				{
+					return false;
+				}
+				break;
+		}
+		Settings.FenceLockMethod = method;
+		Log.Info($"分区密码锁改用{(method == FenceLockMethod.WindowsHello ? " Windows Hello" : "密码")}解锁");
+		SaveSoon();
+		return true;
+	}
+
+	/// <summary>
 	/// 设置或修改分区密码锁的密码（设置窗口里，修改时先验证当前密码）。返回是否改了。
 	/// </summary>
 	public bool ChangeFenceLockPassword()
 	{
 		bool change = Settings.FenceLockPassword != null;
 		var stored = PasswordDialog.AskNew(change ? "修改分区密码" : "设置分区密码",
-				"上了密码锁的分区要输入这个密码才显示里面的图标。所有分区共用这一个密码。", Settings.FenceLockPassword);
+				Settings.FenceLockMethod == FenceLockMethod.WindowsHello
+						? "解锁方式是 Windows Hello，这个密码在 Hello 用不了时备用。所有分区共用这一个密码。"
+						: "上了密码锁的分区要输入这个密码才显示里面的图标。所有分区共用这一个密码。", Settings.FenceLockPassword);
 		if (stored == null)
 		{
 			return false;
@@ -2872,16 +3093,23 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
-	/// 清除分区密码锁的密码（先验证当前密码），所有分区的密码锁一起取消。返回是否清除了。
+	/// 清除分区密码锁的密码（先验证当前密码）。用密码解锁时所有分区的密码锁一起取消；用 Windows Hello 时只是去掉备用密码。返回是否清除了。
 	/// </summary>
 	public bool ClearFenceLockPassword()
 	{
+		bool hello = Settings.FenceLockMethod == FenceLockMethod.WindowsHello;
 		if (Settings.FenceLockPassword is not string stored
-				|| !PasswordDialog.Verify("清除分区密码", "输入当前密码。清除后所有分区的密码锁一起取消。", stored))
+				|| !PasswordDialog.Verify("清除分区密码", hello ? "输入当前密码。清除后 Windows Hello 用不了时就没有备用的解锁办法了。" : "输入当前密码。清除后所有分区的密码锁一起取消。", stored))
 		{
 			return false;
 		}
 		Settings.FenceLockPassword = null;
+		if (hello)
+		{
+			Log.Info("清除了分区密码锁的备用密码");
+			SaveSoon();
+			return true;
+		}
 		foreach (var window in _windows)
 		{
 			window.RemovePasswordLock();
@@ -2957,6 +3185,10 @@ internal sealed class FenceManager
 			return;
 		}
 		_peeking = true;
+		foreach (var window in _windows)
+		{
+			window.SetPeekReveal(true);
+		}
 		_peekPreviousForeground = GetForegroundWindow();
 		_unliftTimer.Stop();
 		_searchWindow?.Dismiss();
@@ -2996,6 +3228,10 @@ internal sealed class FenceManager
 			return;
 		}
 		_peeking = false;
+		foreach (var window in _windows)
+		{
+			window.SetPeekReveal(false);
+		}
 		_tray?.SetEscapeHotkey(false);
 		_peekBackdrop?.Hide();
 		_searchWindow?.Dismiss();
