@@ -89,6 +89,8 @@ internal sealed class TextShadow : Decorator
 	TextBlock? _gdiText;
 	GdiText.Result? _gdi;
 	GdiText.Request? _gdiRequest;
+	GdiMeasureKey? _gdiMeasureKey;
+	int _gdiMeasuredWidth;
 	// GDI 画法上次贴位图时自己到窗口根的变换和正文在根上的范围：标题的这两样变了（标题栏换边、竖放转 90°、旁边的图标出现）要重画
 	Matrix _gdiPlacedTransform;
 	Rect _gdiPlacedBounds;
@@ -97,6 +99,8 @@ internal sealed class TextShadow : Decorator
 	TextBlock? _obscured;
 	BitmapSource? _blur;
 	BlurKey? _blurKey;
+
+	readonly record struct GdiMeasureKey(string Text, string Face, int FontPixels, int Weight, bool Italic);
 
 	readonly record struct BlurKey(int Level, string Text, FontFamily Family, double Size, FontWeight Weight, FontStyle Style, Brush? Foreground,
 			double Width, double Height, TextAlignment Alignment, TextWrapping Wrapping, TextTrimming Trimming, double LineHeight);
@@ -166,7 +170,45 @@ internal sealed class TextShadow : Decorator
 			_copy.Measure(constraint);
 			_outline.Measure(constraint);
 		}
-		return base.MeasureOverride(constraint);
+		var size = base.MeasureOverride(constraint);
+		if (_gdiText is TextBlock gdi && !string.IsNullOrEmpty(gdi.Text))
+		{
+			double lineHeight = double.IsNaN(gdi.LineHeight) || gdi.LineHeight <= 0 ? gdi.FontSize * 4 / 3 : gdi.LineHeight;
+			// 单行文字（标签页标题、面包屑等），以及尚在单行内的可换行文字（如短文本提示框）：
+			// GDI ClearType（尤其 SemiBold 中文）常比 WPF TextBlock 宽 1～3 像素，紧贴文字排版时直接拿 WPF 宽度传给 GDI 会触发省略号或误折行
+			bool singleLine = gdi.TextWrapping == TextWrapping.NoWrap
+					|| (!gdi.Text.Contains('\n') && size.Height - gdi.Margin.Top - gdi.Margin.Bottom <= lineHeight * 1.5);
+			if (singleLine)
+			{
+				double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+				int pixels = MeasureGdiWidth(gdi, scale);
+				// 加极小余量防止浮点换算回物理像素时四舍五入少 1 像素，在 UseLayoutRounding 下仍对齐到精确像素数
+				double needed = (pixels + 0.001) / scale + gdi.Padding.Left + gdi.Padding.Right + gdi.Margin.Left + gdi.Margin.Right;
+				double limit = constraint.Width;
+				if (!double.IsInfinity(gdi.MaxWidth))
+				{
+					limit = Math.Min(limit, gdi.MaxWidth + gdi.Margin.Left + gdi.Margin.Right);
+				}
+				double width = Math.Min(limit, Math.Max(size.Width, needed));
+				if (width > size.Width)
+				{
+					size = new Size(width, size.Height);
+				}
+			}
+		}
+		return size;
+	}
+
+	int MeasureGdiWidth(TextBlock text, double scale)
+	{
+		var key = new GdiMeasureKey(text.Text, FaceName(text.FontFamily), (int)Math.Round(text.FontSize * scale),
+				text.FontWeight.ToOpenTypeWeight(), text.FontStyle != FontStyles.Normal);
+		if (key != _gdiMeasureKey)
+		{
+			_gdiMeasuredWidth = GdiText.MeasureSingleLineWidth(key.Text, key.Face, key.FontPixels, key.Weight, key.Italic);
+			_gdiMeasureKey = key;
+		}
+		return _gdiMeasuredWidth;
 	}
 
 	void Mirror(TextBlock text)
@@ -284,11 +326,13 @@ internal sealed class TextShadow : Decorator
 				// 只有标题会换边、转向；名称很多，不为它们每次布局都检查
 				WatchLayout(IsTitle);
 			}
+			InvalidateMeasure();
 		}
 		if (text == null)
 		{
 			_gdi = null;
 			_gdiRequest = null;
+			_gdiMeasureKey = null;
 		}
 		InvalidateVisual();
 	}
@@ -429,6 +473,7 @@ internal sealed class TextShadow : Decorator
 	protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
 	{
 		base.OnDpiChanged(oldDpi, newDpi);
+		InvalidateMeasure();
 		InvalidateVisual();
 	}
 

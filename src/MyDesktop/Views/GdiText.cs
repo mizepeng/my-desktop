@@ -79,6 +79,30 @@ internal static class GdiText
 		}
 	}
 
+	/// <summary>
+	/// 测量单行文字在 GDI 下的物理像素宽度（与 Render 使用完全相同的字体参数和 DrawText 标志）。
+	/// GDI ClearType（尤其 SemiBold 中文）常比 WPF 测出的宽 1～3 像素，紧贴文字排版的标签页、面包屑要用它补足宽度，免得触发多余的省略号。
+	/// </summary>
+	public static int MeasureSingleLineWidth(string text, string face, int fontPixels, int weight, bool italic)
+	{
+		var font = CreateFont(-fontPixels, 0, 0, 0, weight, italic ? 1u : 0u, 0, 0, DEFAULT_CHARSET, 0, 0,
+				CLEARTYPE_QUALITY, 0, face);
+		var dc = CreateCompatibleDC(IntPtr.Zero);
+		var oldFont = SelectObject(dc, font);
+		try
+		{
+			var rect = new RECT(0, 0, 0, 0);
+			DrawText(dc, text, text.Length, ref rect, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+			return Math.Max(0, rect.Right - rect.Left);
+		}
+		finally
+		{
+			SelectObject(dc, oldFont);
+			DeleteObject(font);
+			DeleteDC(dc);
+		}
+	}
+
 	static int LineHeight(IntPtr dc)
 	{
 		var rect = new RECT(0, 0, 1000, 1000);
