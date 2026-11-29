@@ -149,6 +149,7 @@ internal partial class SettingsWindow : Window
 		SnapBox.IsChecked = Settings.SnapToEdges;
 		SnapGridBox.IsChecked = Settings.SnapToGrid;
 		ShowHiddenBox.IsChecked = Settings.ShowHiddenFiles;
+		PortalExplorerBox.IsChecked = Settings.OpenPortalFoldersInExplorer;
 		AutoOrganizeBox.IsChecked = Settings.AutoOrganize;
 		TextShadowBox.IsChecked = Settings.TextShadow;
 		BackgroundBox.ItemsSource = Enum.GetValues<BackgroundEffect>().Select(b => b.DisplayName()).ToList();
@@ -462,6 +463,7 @@ internal partial class SettingsWindow : Window
 		Settings.SnapToGrid = SnapGridBox.IsChecked == true;
 		Settings.AutoOrganize = AutoOrganizeBox.IsChecked == true;
 		Settings.ShowHiddenFiles = showHidden;
+		Settings.OpenPortalFoldersInExplorer = PortalExplorerBox.IsChecked == true;
 		Settings.TextShadow = textShadow;
 		Settings.DefaultBorder = border;
 		Settings.DesktopContextMenu = desktopMenu;
@@ -1052,6 +1054,7 @@ internal partial class SettingsWindow : Window
 				Settings.SnapToGrid = defaults.SnapToGrid;
 				Settings.SnapGap = defaults.SnapGap;
 				Settings.ShowHiddenFiles = defaults.ShowHiddenFiles;
+				Settings.OpenPortalFoldersInExplorer = defaults.OpenPortalFoldersInExplorer;
 				_manager.ApplyCollapseDelay();
 				_manager.ApplyAutoHide();
 				_manager.RefreshAllTabs();

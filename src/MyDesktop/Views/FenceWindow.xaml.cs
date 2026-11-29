@@ -4037,8 +4037,9 @@ internal partial class FenceWindow : Window
 	void OpenItems(IEnumerable<FenceItem> items)
 	{
 		var list = items.ToList();
-		// 映射分区（含智能分区）里打开单个文件夹时在分区里进入它，不用资源管理器打开；智能分区进入后显示全部内容，返回顶层再按条件筛选
-		if (Model.IsPortal && list is [{ IsFolder: true } folder] && Directory.Exists(folder.FullPath))
+		// 映射分区（含智能分区）里打开单个文件夹时在分区里进入它，不用资源管理器打开；智能分区进入后显示全部内容，返回顶层再按条件筛选。
+		// 设置里选了用资源管理器打开时照常交给资源管理器
+		if (Model.IsPortal && !Settings.OpenPortalFoldersInExplorer && list is [{ IsFolder: true } folder] && Directory.Exists(folder.FullPath))
 		{
 			NavigateTo(folder.FullPath);
 			return;

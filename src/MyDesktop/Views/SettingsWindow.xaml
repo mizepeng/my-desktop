@@ -349,6 +349,14 @@
 							</StackPanel>
 						</CheckBox>
 					</Border>
+					<Border Style="{StaticResource Card}">
+						<CheckBox x:Name="PortalExplorerBox" Click="Setting_Changed">
+							<StackPanel>
+								<TextBlock Text="双击映射分区里的文件夹时用资源管理器打开" />
+								<TextBlock Style="{StaticResource Hint}" Text="关闭时在分区里进入这个文件夹，按 Backspace 或标题栏的返回按钮回到上一级" />
+							</StackPanel>
+						</CheckBox>
+					</Border>
 
 					<TextBlock Style="{StaticResource SectionTitle}" Text="分区管理" />
 					<Border Style="{StaticResource Card}">

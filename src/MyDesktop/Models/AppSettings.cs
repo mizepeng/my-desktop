@@ -278,6 +278,11 @@ public sealed class AppSettings
 	public bool ShowHiddenFiles { get; set; }
 
 	/// <summary>
+	/// 映射分区（含智能分区）里双击文件夹用资源管理器打开（GitHub #22）；默认关，在分区里进入这个文件夹。
+	/// </summary>
+	public bool OpenPortalFoldersInExplorer { get; set; }
+
+	/// <summary>
 	/// 桌面上新出现的文件按整理规则自动归入分区。
 	/// </summary>
 	public bool AutoOrganize { get; set; }
