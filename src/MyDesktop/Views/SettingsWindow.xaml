@@ -74,6 +74,7 @@
 				<ListBoxItem Content="角标" />
 				<ListBoxItem Content="整理规则" />
 				<ListBoxItem Content="备份" />
+				<ListBoxItem Content="恢复默认" />
 				<ListBoxItem Content="使用说明" />
 				<ListBoxItem x:Name="ThanksNavItem" Content="致谢" />
 				<ListBoxItem Content="关于" />
@@ -876,15 +877,6 @@
 						<Button Margin="0,0,8,0" Content="导出当前配置…" Click="ExportSettings_Click" />
 						<Button Content="从文件恢复…" Click="ImportSettings_Click" />
 					</WrapPanel>
-					<Border Style="{StaticResource Card}" Margin="0,16,0,0">
-						<DockPanel>
-							<Button VerticalAlignment="Center" Content="恢复全部默认设置…" DockPanel.Dock="Right" Click="ResetAll_Click" />
-							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-								<TextBlock Text="恢复全部默认设置" />
-								<TextBlock Style="{StaticResource Hint}" Text="常规、桌面、分区、外观、隐私模式、角标各页的选项和整理规则恢复成默认值；已经建好的分区、分区里的图标和各分区单独设置的外观都不受影响。恢复前自动备份一份" />
-							</StackPanel>
-						</DockPanel>
-					</Border>
 
 					<TextBlock Style="{StaticResource SectionTitle}" Text="备份列表" />
 					<TextBlock x:Name="NoBackupText" Style="{StaticResource Hint}" Text="还没有备份" />
@@ -904,6 +896,21 @@
 							</DataTemplate>
 						</ItemsControl.ItemTemplate>
 					</ItemsControl>
+				</StackPanel>
+
+				<!-- 恢复默认 -->
+				<StackPanel x:Name="ResetDefaultsPage" Visibility="Collapsed">
+					<TextBlock Style="{StaticResource PageTitle}" Text="恢复默认" />
+					<TextBlock Style="{StaticResource Hint}" Text="将各项设置恢复成默认值。恢复前会自动备份当前配置，可在「备份」页找回。" />
+					<Border Style="{StaticResource Card}" Margin="0,16,0,4">
+						<DockPanel>
+							<Button VerticalAlignment="Center" Content="恢复全部默认设置…" DockPanel.Dock="Right" Click="ResetAll_Click" />
+							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+								<TextBlock Text="恢复全部默认设置" />
+								<TextBlock Style="{StaticResource Hint}" Text="常规、桌面、分区、外观、隐私模式、角标各页的选项和整理规则恢复成默认值；已经建好的分区、分区里的图标和各分区单独设置的外观都不受影响。恢复前自动备份一份" />
+							</StackPanel>
+						</DockPanel>
+					</Border>
 				</StackPanel>
 
 				<!-- 使用说明 -->

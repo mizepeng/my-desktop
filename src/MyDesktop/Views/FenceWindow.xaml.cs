@@ -5207,7 +5207,8 @@ internal partial class FenceWindow : Window
 				OpenSelected();
 				break;
 			case Key.Space when !ctrl && !shift && (modifiers & ModifierKeys.Alt) == 0:
-				if (!FilePreview.Preview(Settings, _manager.AllSelectedItems()))
+				var previewItems = SelectedItems.Count > 0 ? SelectedItems : _manager.AllSelectedItems();
+				if (!FilePreview.Preview(Settings, previewItems))
 				{
 					return;
 				}

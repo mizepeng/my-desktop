@@ -1397,7 +1397,7 @@ internal sealed class DesktopTakeover : IDisposable
 			DesktopKey.Redo => () => DesktopHost.PostViewCommand(DesktopHost.ViewCommand.Redo),
 			DesktopKey.ContextMenu => () => ShowMenuForSelection(owner, selected),
 			DesktopKey.Properties => () => ShowPropertiesForSelection(owner),
-			DesktopKey.Preview => () => FilePreview.Preview(_manager.Settings, all),
+			DesktopKey.Preview => () => FilePreview.Preview(_manager.Settings, selected.Count > 0 ? selected : all),
 			DesktopKey.Left or DesktopKey.Up or DesktopKey.Right or DesktopKey.Down or DesktopKey.Home or DesktopKey.End => () => Navigate(key, shift),
 		};
 		action();
