@@ -57,6 +57,12 @@ internal partial class FenceWindow : Window
 	readonly DispatcherTimer _collapseTimer;
 	readonly DispatcherTimer _revealTimer;
 	readonly DispatcherTimer _buttonsTimer;
+	// 密码锁：解锁后鼠标离开分区一会儿就重新锁上
+	readonly DispatcherTimer _relockTimer;
+	// 上了密码锁的分区此刻是否已经输对密码、显示着内容
+	bool _unlocked;
+	// 刚解锁时鼠标还在密码框那边，给一点时间移回分区，过了这个时间鼠标仍不在分区上就重新锁上
+	DateTime _relockGraceUntil;
 	IntPtr _hwnd;
 	FileSystemWatcher? _watcher;
 
@@ -212,6 +218,9 @@ internal partial class FenceWindow : Window
 				ShowTitleButtons(false);
 			}
 		};
+		_relockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+		_relockTimer.Tick += RelockTimer_Tick;
+		ApplyPasswordLock();
 		_tabHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
 		_tabHoverTimer.Tick += (_, _) =>
 		{
@@ -1598,6 +1607,10 @@ internal partial class FenceWindow : Window
 			RollEdge.Right => new CornerRadius(0, radius, radius, 0),
 		};
 		ContentHost.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+		if (collapsed)
+		{
+			Relock();
+		}
 		UpdateAutoHideVisuals(collapsed && AutoHides && _rollClip == null);
 	}
 
@@ -2234,7 +2247,7 @@ internal partial class FenceWindow : Window
 		UpdateItemsPanel();
 		ItemsList.ItemTemplate = (DataTemplate)FindResource(template);
 		ItemsList.ItemContainerStyle = (Style)FindResource(view == FenceView.Icons ? "FenceItemContainer" : "FenceListItemContainer");
-		DetailsHeader.Visibility = view == FenceView.Details ? Visibility.Visible : Visibility.Collapsed;
+		DetailsHeader.Visibility = view == FenceView.Details && !IsLockedAway ? Visibility.Visible : Visibility.Collapsed;
 		UpdateDetailsColumns();
 		UpdateDetailsHeader();
 		foreach (var item in _items)
@@ -2559,7 +2572,7 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	void UpdateBadges()
 	{
-		FilterButton.Visibility = Model.IsPortal ? Visibility.Visible : Visibility.Collapsed;
+		FilterButton.Visibility = Model.IsPortal && !IsLockedAway ? Visibility.Visible : Visibility.Collapsed;
 		bool portal = Model.IsPortal && TabStrip.ItemsSource == null;
 		PortalIcon.Source = portal ? ShellIconLoader.FolderIcon : null;
 		PortalIcon.Visibility = portal ? Visibility.Visible : Visibility.Collapsed;
@@ -2771,6 +2784,10 @@ internal partial class FenceWindow : Window
 	{
 		base.OnMouseLeave(e);
 		SetTitlePeek(false);
+		if (_unlocked)
+		{
+			RestartTimer(_relockTimer);
+		}
 		_revealTimer.Stop();
 		RestartTimer(_buttonsTimer);
 		if (_tempExpanded)
@@ -3000,7 +3017,7 @@ internal partial class FenceWindow : Window
 				: !_folderExisted ? $"文件夹不存在\n{CurrentFolder}"
 				: ActiveSmart != null ? "没有符合条件的文件"
 				: "拖放文件到这里";
-		EmptyHint.Visibility = fresh.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+		EmptyHint.Visibility = fresh.Count == 0 && !IsLockedAway ? Visibility.Visible : Visibility.Collapsed;
 	}
 
 	/// <summary>
@@ -3951,7 +3968,7 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	void OpenFilter()
 	{
-		if (!Model.IsPortal)
+		if (!Model.IsPortal || IsLockedAway)
 		{
 			return;
 		}
@@ -4309,9 +4326,10 @@ internal partial class FenceWindow : Window
 			new(Settings.ShowTitleBars ? "跟随默认（显示）" : "跟随默认（隐藏）", () => SetShowTitleBar(null), Checked: Model.ShowTitleBar == null, Radio: true),
 		]));
 		items.Add(new("锁定分区", ToggleLock, Checked: Model.Locked));
+		items.Add(new("密码锁（输入密码才显示内容）", TogglePasswordLock, Checked: Model.PasswordLocked));
 		if (Model.IsPortal)
 		{
-			items.Add(new("在资源管理器中打开", OpenFolderInExplorer, Enabled: folderExists));
+			items.Add(new("在资源管理器中打开", OpenFolderInExplorer, Enabled: folderExists && !IsLockedAway));
 			items.Add(new("复制文件夹路径", CopyFolderPath));
 			items.Add(Model.Smart != null
 					? new("修改筛选条件…", () => _manager.EditSmartFence(this))
@@ -4492,6 +4510,127 @@ internal partial class FenceWindow : Window
 		Model.ShowIconNames = show;
 		ApplyViewMode();
 		_manager.SaveSoon();
+	}
+
+	/// <summary>
+	/// 上了密码锁、还没输对密码：内容藏起来，不接收拖放，不进速览的搜索。
+	/// </summary>
+	public bool IsLockedAway => Model.PasswordLocked && !_unlocked;
+
+	/// <summary>
+	/// 按密码锁的状态藏起或露出内容；藏起时取消选中、收起筛选框。
+	/// </summary>
+	void ApplyPasswordLock()
+	{
+		bool locked = IsLockedAway;
+		if (locked)
+		{
+			_relockTimer.Stop();
+			ItemsList.UnselectAll();
+			if (IsLoaded)
+			{
+				CloseFilter(true);
+			}
+		}
+		ItemsList.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
+		LockCover.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+		DetailsHeader.Visibility = Model.View == FenceView.Details && !locked ? Visibility.Visible : Visibility.Collapsed;
+		EmptyHint.Visibility = _items.Count == 0 && !locked ? Visibility.Visible : Visibility.Collapsed;
+		if (IsLoaded)
+		{
+			UpdateBadges();
+		}
+	}
+
+	/// <summary>
+	/// 菜单里开关密码锁：还没设密码时先设一个（所有分区共用）；锁着时取消要先输对密码。
+	/// </summary>
+	void TogglePasswordLock()
+	{
+		if (!Model.PasswordLocked)
+		{
+			if (Settings.FenceLockPassword == null)
+			{
+				var stored = PasswordDialog.AskNew("设置分区密码",
+						"上了密码锁的分区要输入这个密码才显示里面的图标，卷起或鼠标离开后自动重新锁上。所有分区共用这一个密码，可以在设置的「隐私模式」页修改。", null);
+				if (stored == null)
+				{
+					return;
+				}
+				Settings.FenceLockPassword = stored;
+				Log.Info("设置了分区密码锁的密码");
+			}
+			Model.PasswordLocked = true;
+			Log.Info($"分区「{Model.Title}」上了密码锁");
+		}
+		else
+		{
+			if (IsLockedAway && !PasswordDialog.Verify("取消密码锁", $"输入密码，取消「{Model.Title}」的密码锁。", Settings.FenceLockPassword!))
+			{
+				return;
+			}
+			Model.PasswordLocked = false;
+			Log.Info($"分区「{Model.Title}」取消了密码锁");
+		}
+		_unlocked = false;
+		ApplyPasswordLock();
+		_manager.SaveSoon();
+	}
+
+	/// <summary>
+	/// 点锁着的分区：输对密码就露出内容，之后卷起或鼠标离开分区时重新锁上。
+	/// </summary>
+	void LockCover_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+	{
+		e.Handled = true;
+		if (!IsLockedAway || !PasswordDialog.Verify("解锁分区", $"输入密码查看「{Model.Title}」里的内容。", Settings.FenceLockPassword!))
+		{
+			return;
+		}
+		_unlocked = true;
+		ApplyPasswordLock();
+		_relockGraceUntil = DateTime.Now.AddSeconds(5);
+		RestartTimer(_relockTimer);
+	}
+
+	/// <summary>
+	/// 重新锁上（卷起、鼠标离开时）。
+	/// </summary>
+	public void Relock()
+	{
+		_relockTimer.Stop();
+		if (!Model.PasswordLocked || !_unlocked)
+		{
+			return;
+		}
+		_unlocked = false;
+		ApplyPasswordLock();
+	}
+
+	/// <summary>
+	/// 设置里清除了密码：所有分区的密码锁一起取消。
+	/// </summary>
+	public void RemovePasswordLock()
+	{
+		_relockTimer.Stop();
+		Model.PasswordLocked = false;
+		_unlocked = false;
+		ApplyPasswordLock();
+	}
+
+	void RelockTimer_Tick(object? sender, EventArgs e)
+	{
+		_relockTimer.Stop();
+		// 鼠标还在分区上、正在拖动或调整大小、菜单开着、拖放或重命名进行中、刚解锁的宽限期内：过会儿再看
+		if (GetBounds().Contains(NativeMethods.GetCursorPos()) || _inSizeMove || _menuOpen || _dragInside || IsEditing() || DateTime.Now < _relockGraceUntil)
+		{
+			if (_unlocked)
+			{
+				_relockTimer.Start();
+			}
+			return;
+		}
+		Relock();
 	}
 
 	void ToggleLock()
@@ -4930,6 +5069,13 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	DragDropEffects ComputeEffect(DragEventArgs e)
 	{
+		// 锁着的分区不接收拖放，也不交给里面的图标
+		if (IsLockedAway)
+		{
+			InsertMarker.Visibility = Visibility.Collapsed;
+			_insertIndex = -1;
+			return DragDropEffects.None;
+		}
 		if (_forwarder.Over(_hwnd, DropItemAt(e), IsDesktopFence, e) is DragDropEffects forwarded)
 		{
 			InsertMarker.Visibility = Visibility.Collapsed;
@@ -5310,7 +5456,7 @@ internal partial class FenceWindow : Window
 	DragDropEffects ComputeDropEffect(DragEventArgs e)
 	{
 		var keys = _dropKeys;
-		if (keys == null || keys.Length == 0)
+		if (keys == null || keys.Length == 0 || IsLockedAway)
 		{
 			return DragDropEffects.None;
 		}

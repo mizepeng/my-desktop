@@ -622,6 +622,20 @@
 							</StackPanel>
 						</DockPanel>
 					</Border>
+					<!-- 分区密码锁：和隐私模式的开关无关，上了锁的分区一直锁着；密码不随「恢复默认」清掉 -->
+					<Border Style="{StaticResource Card}">
+						<DockPanel>
+							<StackPanel VerticalAlignment="Center" DockPanel.Dock="Right" Orientation="Horizontal">
+								<Button x:Name="FenceLockPasswordButton" Click="FenceLockPasswordButton_Click" />
+								<Button x:Name="ClearFenceLockPasswordButton" Margin="8,0,0,0" Content="清除密码" Click="ClearFenceLockPasswordButton_Click" />
+							</StackPanel>
+							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+								<TextBlock Text="分区密码锁" />
+								<TextBlock Style="{StaticResource Hint}" Text="在分区的右键菜单里勾选「密码锁」，这个分区要输入密码才显示里面的图标，卷起或鼠标离开分区后自动重新锁上，速览也搜不到它里面的图标；所有分区共用一个密码，配置里只存校验值、不存密码。清除密码会取消所有分区的密码锁" />
+								<TextBlock x:Name="FenceLockStatus" Style="{StaticResource Hint}" />
+							</StackPanel>
+						</DockPanel>
+					</Border>
 					<!-- 这一页的设置恢复成默认值（见 ResetPage_Click） -->
 					<Border Style="{StaticResource Card}" Margin="0,16,0,4">
 						<DockPanel>

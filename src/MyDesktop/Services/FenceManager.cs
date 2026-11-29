@@ -245,6 +245,15 @@ internal sealed class FenceManager
 				WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 		_privacyForegroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _privacyForegroundCallback, 0, 0,
 				WINEVENT_OUTOFCONTEXT);
+		// 上了密码锁的分区却没有密码（配置被手动改过）：没法验证，取消这些分区的密码锁，记进日志
+		if (Settings.FenceLockPassword == null && Settings.Fences.Any(f => f.PasswordLocked))
+		{
+			Log.Warn("配置里没有分区密码锁的密码，取消了各分区的密码锁");
+			foreach (var model in Settings.Fences)
+			{
+				model.PasswordLocked = false;
+			}
+		}
 		// 分区打开前定好隐私模式的状态，开着时分区一出现就是打码的
 		_desktopActive = IsPrivacyDesktop(GetForegroundWindow());
 		ApplyPrivacy();
@@ -2845,6 +2854,44 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
+	/// 设置或修改分区密码锁的密码（设置窗口里，修改时先验证当前密码）。返回是否改了。
+	/// </summary>
+	public bool ChangeFenceLockPassword()
+	{
+		bool change = Settings.FenceLockPassword != null;
+		var stored = PasswordDialog.AskNew(change ? "修改分区密码" : "设置分区密码",
+				"上了密码锁的分区要输入这个密码才显示里面的图标。所有分区共用这一个密码。", Settings.FenceLockPassword);
+		if (stored == null)
+		{
+			return false;
+		}
+		Settings.FenceLockPassword = stored;
+		Log.Info(change ? "修改了分区密码锁的密码" : "设置了分区密码锁的密码");
+		SaveSoon();
+		return true;
+	}
+
+	/// <summary>
+	/// 清除分区密码锁的密码（先验证当前密码），所有分区的密码锁一起取消。返回是否清除了。
+	/// </summary>
+	public bool ClearFenceLockPassword()
+	{
+		if (Settings.FenceLockPassword is not string stored
+				|| !PasswordDialog.Verify("清除分区密码", "输入当前密码。清除后所有分区的密码锁一起取消。", stored))
+		{
+			return false;
+		}
+		Settings.FenceLockPassword = null;
+		foreach (var window in _windows)
+		{
+			window.RemovePasswordLock();
+		}
+		Log.Info("清除了分区密码锁的密码，取消了所有分区的密码锁");
+		SaveSoon();
+		return true;
+	}
+
+	/// <summary>
 	/// 按设置和此刻前台算出要打码的内容，交给各窗口（见 Views/Privacy）。
 	/// </summary>
 	public void ApplyPrivacy()
@@ -2975,7 +3022,8 @@ internal sealed class FenceManager
 	List<SearchWindow.Entry> SearchEntries()
 	{
 		var entries = new List<SearchWindow.Entry>();
-		foreach (var window in _windows.Where(w => !w.Model.IsPortal))
+		// 上了密码锁的分区里的图标不进搜索（解锁着也不进：速览不经过分区本身，没法跟着它重新锁上）
+		foreach (var window in _windows.Where(w => !w.Model.IsPortal && !w.Model.PasswordLocked))
 		{
 			entries.AddRange(window.Items.Select(item => new SearchWindow.Entry(item, $"分区：{window.Model.Title}")));
 		}

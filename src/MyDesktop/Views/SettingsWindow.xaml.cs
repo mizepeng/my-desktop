@@ -338,6 +338,32 @@ internal partial class SettingsWindow : Window
 		PrivacyHotkeyBox.Text = PrivacyHotkeyText();
 		PrivacyBlurLevelSlider.Value = Settings.PrivacyBlurLevel;
 		PrivacyBlurLevelText.Text = $"{Settings.PrivacyBlurLevel}";
+		LoadFenceLock();
+	}
+
+	void LoadFenceLock()
+	{
+		bool hasPassword = Settings.FenceLockPassword != null;
+		FenceLockPasswordButton.Content = hasPassword ? "修改密码" : "设置密码";
+		ClearFenceLockPasswordButton.IsEnabled = hasPassword;
+		int locked = Settings.Fences.Count(f => f.PasswordLocked);
+		FenceLockStatus.Text = !hasPassword ? "还没设密码" : locked == 0 ? "已设密码，还没有分区上锁" : $"已设密码，{locked} 个分区上了密码锁";
+	}
+
+	void FenceLockPasswordButton_Click(object sender, RoutedEventArgs e)
+	{
+		if (_manager.ChangeFenceLockPassword())
+		{
+			LoadFenceLock();
+		}
+	}
+
+	void ClearFenceLockPasswordButton_Click(object sender, RoutedEventArgs e)
+	{
+		if (_manager.ClearFenceLockPassword())
+		{
+			LoadFenceLock();
+		}
 	}
 
 	void PrivacyBlurLevelSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

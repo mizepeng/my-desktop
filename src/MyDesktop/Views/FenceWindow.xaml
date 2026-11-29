@@ -596,6 +596,18 @@
 							IsHitTestVisible="False"
 							Text="拖放文件到这里"
 							Foreground="{DynamicResource FenceForeground}" />
+					<!-- 上了密码锁、还没解锁时盖住内容（图标列表收起），点一下输入密码 -->
+					<Border x:Name="LockCover"
+							Grid.RowSpan="2"
+							Background="Transparent"
+							Cursor="Hand"
+							Visibility="Collapsed"
+							MouseLeftButtonUp="LockCover_MouseLeftButtonUp">
+						<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.7">
+							<TextBlock HorizontalAlignment="Center" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="28" Foreground="{DynamicResource FenceForeground}" Text="&#xE72E;" />
+							<TextBlock Margin="12,8,12,0" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource FenceForeground}" Text="已上锁，点击输入密码" />
+						</StackPanel>
+					</Border>
 					<Canvas Grid.RowSpan="2" IsHitTestVisible="False">
 						<!-- 拖动调整顺序时的插入位置 -->
 						<Rectangle x:Name="InsertMarker"

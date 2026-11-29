@@ -360,6 +360,11 @@ public sealed class AppSettings
 	public string PrivacyHotkey { get; set; } = DefaultPrivacyHotkey;
 
 	/// <summary>
+	/// 分区密码锁的密码，只存 PBKDF2 的校验值（格式见 Core/FenceLockPassword），不存明文；为空表示还没设密码。
+	/// </summary>
+	public string? FenceLockPassword { get; set; }
+
+	/// <summary>
 	/// 已经给升级上来的配置补过快捷方式分类规则（见 FenceManager.MigrateCategoryRules）；只补一次，之后用户删掉也不再加回来。
 	/// </summary>
 	public bool CategoryRulesMigrated { get; set; }
@@ -625,6 +630,11 @@ public sealed class FenceSettings
 	public bool? ShowTitleBar { get; set; }
 
 	public bool Locked { get; set; }
+
+	/// <summary>
+	/// 上了密码锁：内容藏起来，输入密码（AppSettings.FenceLockPassword）后才显示，卷起或鼠标离开后重新锁上。
+	/// </summary>
+	public bool PasswordLocked { get; set; }
 
 	/// <summary>
 	/// 以下外观项为空时跟随全局默认设置。
