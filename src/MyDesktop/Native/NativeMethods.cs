@@ -365,7 +365,7 @@ internal static class NativeMethods
 	[DllImport("user32.dll")]
 	public static extern bool SetForegroundWindow(IntPtr hwnd);
 
-	[DllImport("user32.dll")]
+	[DllImport("user32.dll", SetLastError = true)]
 	public static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
 
 	public const uint SMTO_ABORTIFHUNG = 0x0002;
@@ -786,8 +786,11 @@ internal static class NativeMethods
 	public const uint TOKEN_QUERY = 0x0008;
 	public const int TokenElevation = 20;
 
-	[DllImport("kernel32.dll")]
+	[DllImport("kernel32.dll", SetLastError = true)]
 	public static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, uint processId);
+
+	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+	public static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder path, ref int size);
 
 	[DllImport("advapi32.dll")]
 	public static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);

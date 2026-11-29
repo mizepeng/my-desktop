@@ -7,9 +7,12 @@ internal static class Program
 	[STAThread]
 	static void Main(string[] args)
 	{
-		if (args is [PeekPreview.LaunchArgument, var request, .. var paths] && paths.Length > 0 && Guid.TryParseExact(request, "N", out var id))
+		if (args.FirstOrDefault() == PeekPreview.LaunchArgument)
 		{
-			PeekPreview.RunLauncher(id, paths);
+			if (args is [_, var request, var exe, .. var paths] && paths.Length > 0 && Guid.TryParseExact(request, "N", out var id))
+			{
+				PeekPreview.RunLauncher(id, exe, paths);
+			}
 			return;
 		}
 		// 系统为桌面右键菜单按需启动的服务进程：不加载 WPF，尽快响应 Explorer

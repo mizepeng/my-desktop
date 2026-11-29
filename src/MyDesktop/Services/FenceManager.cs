@@ -160,6 +160,7 @@ internal sealed class FenceManager
 
 	public void Start(bool firstRun)
 	{
+		FilePreview.ScheduleInstallCheck();
 		_tray = new TrayIcon("MyDesktop 桌面分区", AppCommands.MessageName, AppCommands.StateMessageName)
 		{
 			StateProvider = () => AppCommands.EncodeState(Settings.DoubleClickTarget, Settings.DoubleClickToHide, Settings.DesktopContextMenu, Settings.PrivacyMode),
@@ -497,6 +498,7 @@ internal sealed class FenceManager
 		// 不透明度对话框里没点确定的预览值不保存
 		CloseOpacityDialogs();
 		SaveNow();
+		FilePreview.ConfigureHook(PreviewProvider.None);
 		_mouse?.Dispose();
 		_bandFrame?.Dispose();
 		_clickCatcher?.Dispose();
@@ -2037,6 +2039,7 @@ internal sealed class FenceManager
 			ToggleHidden();
 		}
 		bool takeover = _takeover?.IsActive == true;
+		FilePreview.ConfigureHook(takeover ? Settings.PreviewTool : PreviewProvider.None, Settings.CustomPreviewPath);
 		if (!Settings.DoubleClickToHide && !Settings.DrawToCreate && !takeover)
 		{
 			_mouse?.Stop();
@@ -2044,8 +2047,7 @@ internal sealed class FenceManager
 		}
 		if (_mouse == null)
 		{
-			_mouse = new DesktopMouseWatcher(_dispatcher, () => FilePreview.CanPreviewFromHook(Settings));
-			_ = Task.Run(() => FilePreview.DetectAll());
+			_mouse = new DesktopMouseWatcher(_dispatcher, FilePreview.CanPreviewFromHook);
 			_mouse.DoubleClicked += ToggleHidden;
 			_mouse.BlankPressed += additive =>
 			{
@@ -3158,6 +3160,10 @@ internal sealed class FenceManager
 			if (hwnd == IntPtr.Zero)
 			{
 				return;
+			}
+			if (DesktopHost.IsDesktopSurface(hwnd))
+			{
+				FilePreview.NotifyDesktopFocused();
 			}
 			bool active = IsPrivacyDesktop(hwnd);
 			if (active != _desktopActive)

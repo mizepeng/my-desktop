@@ -20,24 +20,69 @@ internal static class FilePreview
 	static readonly UTF8Encoding Utf8NoBom = new(false);
 	static readonly object DetectGate = new();
 	static volatile InstallPaths? _installed;
-	// 只有键盘钩子线程会访问；慢磁盘上的一次检测尚未完成时，连续空格共用它。
-	static (PreviewProvider Provider, string? CustomPath, Task<bool> Check)? _pendingHookCheck;
+	static long _nextInstallCheck;
+	static int _installCheckQueued;
+	static volatile HookAvailability? _hook;
 
 	sealed record InstallPaths(string? QuickLook, string? Peek, string? Seer);
 
-	static InstallPaths RefreshInstallPaths()
+	sealed class HookAvailability(PreviewProvider provider, string? customPath)
 	{
-		lock (DetectGate)
+		public const int RefreshIntervalMs = 2000;
+		public PreviewProvider Provider { get; } = provider;
+		public string? CustomPath { get; } = customPath;
+		public long AvailableUntil;
+		// 0=空闲，1=后台刷新中，2=期间收到新请求需再刷一次
+		public int RefreshState;
+		public int InstallCheckRequested;
+		public long NextRefresh;
+
+		public void RecordResult(bool available)
 		{
-			return _installed = new(FindQuickLook(), FindPowerToysPeek(), FindSeer());
+			long next = Environment.TickCount64 + RefreshIntervalMs;
+			Volatile.Write(ref AvailableUntil, available ? next : 0);
+			Volatile.Write(ref NextRefresh, next);
 		}
 	}
 
-	public static IReadOnlyList<DetectedPreviewTool> DetectAll(bool refresh = false)
+	static InstallPaths RefreshInstallPaths()
 	{
-		var installed = refresh ? RefreshInstallPaths() : _installed ?? RefreshInstallPaths();
-		return DetectAll(installed);
+		InstallPaths installed;
+		lock (DetectGate)
+		{
+			installed = _installed = new(FindQuickLook(), FindPowerToysPeek(), FindSeer());
+			Volatile.Write(ref _nextInstallCheck, Environment.TickCount64 + 60000);
+		}
+		QueueHookRefresh(_hook, allowInstallCheck: false);
+		return installed;
 	}
+
+	public static void ScheduleInstallCheck()
+	{
+		if (Environment.TickCount64 < Volatile.Read(ref _nextInstallCheck) || Interlocked.CompareExchange(ref _installCheckQueued, 1, 0) != 0)
+		{
+			return;
+		}
+		_ = Task.Run(() =>
+		{
+			try
+			{
+				RefreshInstallPaths();
+			}
+			catch (Exception ex)
+			{
+				Volatile.Write(ref _nextInstallCheck, Environment.TickCount64 + 60000);
+				Log.Warn("扫描预览工具安装路径失败", ex);
+			}
+			finally
+			{
+				Volatile.Write(ref _installCheckQueued, 0);
+			}
+		});
+	}
+
+	public static IReadOnlyList<DetectedPreviewTool> DetectAll(bool refresh = false) =>
+		DetectAll(refresh ? RefreshInstallPaths() : _installed ?? RefreshInstallPaths());
 
 	static DetectedPreviewTool[] DetectAll(InstallPaths? installed)
 	{
@@ -60,46 +105,150 @@ internal static class FilePreview
 	static DetectedPreviewTool? Resolve(PreviewProvider provider, IReadOnlyList<DetectedPreviewTool> tools) =>
 		provider == PreviewProvider.Auto ? ResolveAuto(tools) : tools.FirstOrDefault(t => t.Provider == provider && t.Installed);
 
-	public static bool CanPreviewFromHook(AppSettings settings)
+	// 仅接管桌面键盘时预检。设置变化、安装扫描完成或切回桌面时异步刷新，平时不轮询。
+	public static void ConfigureHook(PreviewProvider provider, string? customPath = null)
 	{
-		var provider = settings.PreviewTool;
+		customPath = provider == PreviewProvider.Custom ? customPath?.Trim() : null;
 		if (provider == PreviewProvider.None)
+		{
+			_hook = null;
+			return;
+		}
+		if (_hook is { } current && current.Provider == provider && current.CustomPath == customPath)
+		{
+			return;
+		}
+		var monitor = new HookAvailability(provider, customPath);
+		_hook = monitor;
+		QueueHookRefresh(monitor, allowInstallCheck: false);
+	}
+
+	public static void NotifyDesktopFocused()
+	{
+		if (_hook is { } monitor)
+		{
+			QueueHookRefresh(monitor, allowInstallCheck: true);
+		}
+	}
+
+	static void QueueHookRefresh(HookAvailability? monitor, bool allowInstallCheck)
+	{
+		if (monitor == null)
+		{
+			return;
+		}
+		if (allowInstallCheck)
+		{
+			Volatile.Write(ref monitor.InstallCheckRequested, 1);
+		}
+		while (true)
+		{
+			int state = Volatile.Read(ref monitor.RefreshState);
+			if (state == 0)
+			{
+				if (Interlocked.CompareExchange(ref monitor.RefreshState, 1, 0) == 0)
+				{
+					break;
+				}
+				continue;
+			}
+			if (state == 1)
+			{
+				if (Interlocked.CompareExchange(ref monitor.RefreshState, 2, 1) == 1)
+				{
+					return;
+				}
+				continue;
+			}
+			return;
+		}
+		_ = Task.Run(() =>
+		{
+			bool released = false;
+			try
+			{
+				while (true)
+				{
+					if (!ReferenceEquals(_hook, monitor))
+					{
+						return;
+					}
+					bool checkInstall = Interlocked.Exchange(ref monitor.InstallCheckRequested, 0) != 0;
+					try
+					{
+						bool available = IsHookAvailable(monitor.Provider, monitor.CustomPath, _installed);
+						monitor.RecordResult(available);
+						if (!available && checkInstall && monitor.Provider != PreviewProvider.Custom)
+						{
+							ScheduleInstallCheck();
+						}
+					}
+					catch (Exception ex)
+					{
+						monitor.RecordResult(false);
+						Log.Warn("检测桌面空格预览工具失败", ex);
+					}
+					if (Interlocked.CompareExchange(ref monitor.RefreshState, 0, 1) == 1)
+					{
+						released = true;
+						return;
+					}
+					Interlocked.Exchange(ref monitor.RefreshState, 1);
+				}
+			}
+			finally
+			{
+				if (!released)
+				{
+					Volatile.Write(ref monitor.RefreshState, 0);
+				}
+			}
+		});
+	}
+
+	static bool IsHookAvailable(PreviewProvider provider, string? customPath, InstallPaths? installed) => provider switch
+	{
+		PreviewProvider.None => false,
+		PreviewProvider.Custom => File.Exists(customPath),
+		PreviewProvider.PowerToysPeek => File.Exists(installed?.Peek),
+		PreviewProvider.QuickLook => File.Exists(installed?.QuickLook) || DetectQuickLook(null).Running,
+		PreviewProvider.Seer => File.Exists(installed?.Seer) || DetectSeer(null).Installed,
+		PreviewProvider.Auto => File.Exists(installed?.Peek) || File.Exists(installed?.QuickLook) || File.Exists(installed?.Seer)
+				|| DetectQuickLook(null).Running || DetectSeer(null).Installed,
+	};
+
+	public static bool CanPreviewFromHook()
+	{
+		if (_hook is not { } monitor)
 		{
 			return false;
 		}
-		string? customPath = provider == PreviewProvider.Custom ? settings.CustomPreviewPath?.Trim() : null;
-		if (_pendingHookCheck is { } pending && pending.Provider == provider && pending.CustomPath == customPath)
+		long now = Environment.TickCount64;
+		bool available = now < Volatile.Read(ref monitor.AvailableUntil);
+		long next = Volatile.Read(ref monitor.NextRefresh);
+		if (now >= next && Interlocked.CompareExchange(ref monitor.NextRefresh, now + HookAvailability.RefreshIntervalMs, next) == next)
 		{
-			if (!pending.Check.IsCompleted)
-			{
-				return false;
-			}
-			_pendingHookCheck = null;
-			if (pending.Check.GetAwaiter().GetResult())
-			{
-				// 离开钩子后 Preview 还会按当前进程和文件状态重新选取工具。
-				return true;
-			}
+			QueueHookRefresh(monitor, allowInstallCheck: !available);
 		}
-		// 安装位置可能在断开的共享盘上。给同步按键判定限定时间，慢查询留在后台完成。
-		var check = Task.Run(() => provider == PreviewProvider.Custom ? File.Exists(customPath) : ResolveForPreview(provider) != null);
-		if (check.Wait(35))
+		return available;
+	}
+
+	static void UpdateHookAvailability(PreviewProvider provider, string? customPath, bool available)
+	{
+		if (_hook is { } monitor && monitor.Provider == provider && monitor.CustomPath == customPath)
 		{
-			_pendingHookCheck = null;
-			return check.Result;
+			monitor.RecordResult(available);
 		}
-		_pendingHookCheck = (provider, customPath, check);
-		return false;
 	}
 
 	static DetectedPreviewTool? ResolveForPreview(PreviewProvider provider)
 	{
-		var cached = _installed;
-		if (cached != null && Resolve(provider, DetectAll(cached)) is { } tool)
+		var tool = Resolve(provider, DetectAll(_installed));
+		if (tool == null)
 		{
-			return tool;
+			ScheduleInstallCheck();
 		}
-		return Resolve(provider, DetectAll(refresh: true));
+		return tool;
 	}
 
 	/// <summary>
@@ -122,9 +271,11 @@ internal static class FilePreview
 		switch (target)
 		{
 			case PreviewProvider.None:
+				UpdateHookAvailability(settings.PreviewTool, null, false);
 				return false;
 			case PreviewProvider.QuickLook:
 			{
+				UpdateHookAvailability(settings.PreviewTool, null, true);
 				var path = paths[0];
 				_ = Task.Run(() => InvokeQuickLook(path));
 				return true;
@@ -133,8 +284,10 @@ internal static class FilePreview
 			{
 				if (tool?.ExePath is not string exe || !File.Exists(exe))
 				{
+					UpdateHookAvailability(settings.PreviewTool, null, false);
 					return false;
 				}
+				UpdateHookAvailability(settings.PreviewTool, null, true);
 				PeekPreview.Enqueue(exe, paths);
 				return true;
 			}
@@ -142,8 +295,10 @@ internal static class FilePreview
 			{
 				if (tool?.ExePath is not string exe || !File.Exists(exe))
 				{
+					UpdateHookAvailability(settings.PreviewTool, null, false);
 					return false;
 				}
+				UpdateHookAvailability(settings.PreviewTool, null, true);
 				var args = QuoteArg(paths[0]);
 				var workDir = Path.GetDirectoryName(paths[0]) ?? Path.GetDirectoryName(exe)!;
 				_ = Task.Run(() => Launch(exe, args, workDir));
@@ -154,8 +309,10 @@ internal static class FilePreview
 				var exe = settings.CustomPreviewPath?.Trim();
 				if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
 				{
+					UpdateHookAvailability(PreviewProvider.Custom, exe, false);
 					return false;
 				}
+				UpdateHookAvailability(PreviewProvider.Custom, exe, true);
 				var args = BuildCustomArgs(settings.CustomPreviewArgs, paths[0]);
 				var workDir = Path.GetDirectoryName(paths[0]) ?? Path.GetDirectoryName(exe)!;
 				_ = Task.Run(() => Launch(exe, args, workDir));
@@ -203,7 +360,7 @@ internal static class FilePreview
 		return new DetectedPreviewTool(PreviewProvider.QuickLook, "QuickLook", installed, running, exe, status);
 	}
 
-	internal static string? FindPowerToysPeek() => FindExistingFile(
+	static string? FindPowerToysPeek() => FindExistingFile(
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerToys", "WinUI3Apps", "PowerToys.Peek.UI.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerToys", "WinUI3Apps", "PowerToys.Peek.UI.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "PowerToys", "WinUI3Apps", "PowerToys.Peek.UI.exe"))
@@ -356,9 +513,6 @@ internal static class FilePreview
 		if (!tool.Running && tool.ExePath is string exePath)
 		{
 			Launch(exePath, string.Empty, Path.GetDirectoryName(exePath)!);
-		}
-		if (tool.Installed)
-		{
 			for (int i = 0; i < 10; i++)
 			{
 				Thread.Sleep(150);
