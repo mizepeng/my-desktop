@@ -220,6 +220,12 @@ public sealed class AppSettings
 	public bool AutoHide { get; set; }
 
 	/// <summary>
+	/// 展开的分区显示标题栏；关掉后标题栏平时不显示、内容占满整个分区，鼠标移到原来标题栏那一条时才浮出来（拖动、卷起、菜单都在上面）。
+	/// 卷起的分区照常显示收起的那一条。各分区可以单独设置（FenceSettings.ShowTitleBar）。
+	/// </summary>
+	public bool ShowTitleBars { get; set; } = true;
+
+	/// <summary>
 	/// 自动隐藏的分区藏起来后，在收起那一条靠收向的一侧留一道细线，提示分区藏在这里。
 	/// </summary>
 	public bool AutoHideShowLine { get; set; }
@@ -600,6 +606,11 @@ public sealed class FenceSettings
 	/// 卷起后是否连标题栏也藏起来；为空时跟随全局 AppSettings.AutoHide。
 	/// </summary>
 	public bool? AutoHide { get; set; }
+
+	/// <summary>
+	/// 展开时是否显示标题栏；为空时跟随全局 AppSettings.ShowTitleBars。标签组内同步。
+	/// </summary>
+	public bool? ShowTitleBar { get; set; }
 
 	public bool Locked { get; set; }
 

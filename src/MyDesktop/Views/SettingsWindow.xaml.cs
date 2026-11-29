@@ -137,6 +137,7 @@ internal partial class SettingsWindow : Window
 		SwitchTabOnHoverBox.IsChecked = Settings.SwitchTabOnHover;
 		TabHoverDelaySlider.Value = Settings.TabHoverDelay;
 		CollapseDelaySlider.Value = Settings.CollapseDelay;
+		ShowTitleBarsBox.IsChecked = Settings.ShowTitleBars;
 		AutoHideBox.IsChecked = Settings.AutoHide;
 		AutoHideLineBox.IsChecked = Settings.AutoHideShowLine;
 		UpdateAutoHideLineColor();
@@ -607,6 +608,7 @@ internal partial class SettingsWindow : Window
 		{
 			return;
 		}
+		Settings.ShowTitleBars = ShowTitleBarsBox.IsChecked == true;
 		Settings.AutoHide = AutoHideBox.IsChecked == true;
 		Settings.AutoHideShowLine = AutoHideLineBox.IsChecked == true;
 		_manager.ApplyAutoHide();
@@ -1042,6 +1044,7 @@ internal partial class SettingsWindow : Window
 				Settings.ExpandOnHover = defaults.ExpandOnHover;
 				Settings.FenceSingleClickOpen = defaults.FenceSingleClickOpen;
 				Settings.CollapseDelay = defaults.CollapseDelay;
+				Settings.ShowTitleBars = defaults.ShowTitleBars;
 				Settings.AutoHide = defaults.AutoHide;
 				Settings.AutoHideShowLine = defaults.AutoHideShowLine;
 				Settings.AutoHideLineColor = defaults.AutoHideLineColor;

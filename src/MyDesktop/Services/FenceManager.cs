@@ -1049,6 +1049,7 @@ internal sealed class FenceManager
 		(to.X, to.Y, to.Width, to.Height, to.LayoutDpi) = (from.X, from.Y, from.Width, from.Height, from.LayoutDpi);
 		(to.RolledUp, to.RollDirection, to.RollEdge, to.Locked) = (from.RolledUp, from.RollDirection, from.RollEdge, from.Locked);
 		to.AutoHide = from.AutoHide;
+		to.ShowTitleBar = from.ShowTitleBar;
 		to.BoundsByDpi = new Dictionary<int, FenceBounds>(from.BoundsByDpi);
 		to.LayoutByDisplay = new Dictionary<string, FenceLayout>(from.LayoutByDisplay);
 	}

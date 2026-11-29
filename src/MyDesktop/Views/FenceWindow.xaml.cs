@@ -124,8 +124,14 @@ internal partial class FenceWindow : Window
 	FenceItem? _expandedName;
 	readonly DispatcherTimer _tabHoverTimer;
 
-	// 标题栏当前摆在哪一侧，没变时不重排布局
+	// 标题栏当前摆在哪一侧、是否浮在内容上（隐藏标题栏时），没变时不重排布局
 	RollEdge? _titleEdge;
+	bool _titleFloating;
+	// 隐藏标题栏的分区：标题栏现在浮出来了
+	bool _titlePeek;
+	// 隐藏标题栏时浮出来的标题栏用的背景：比平时的灰底不透明，盖在图标上也看得清
+	Brush? _floatingTitleBackground;
+	Brush? _titleBackground;
 
 	// 列表鼠标交互
 	Point _pressPoint;
@@ -288,6 +294,12 @@ internal partial class FenceWindow : Window
 	/// 卷起后连标题栏也藏起来：分区单独设置优先，为空时跟随全局默认。
 	/// </summary>
 	bool AutoHides => Model.AutoHide ?? Settings.AutoHide;
+
+	/// <summary>
+	/// 展开时不显示标题栏（分区单独设置优先，为空时跟随全局）：标题栏平时藏着，内容占满分区，鼠标移到标题栏那一条时浮在内容上面。
+	/// 卷起时（包括悬停临时展开）照常显示收起的那一条。
+	/// </summary>
+	bool FloatsTitleBar => !(Model.ShowTitleBar ?? Settings.ShowTitleBars) && !Model.RolledUp;
 
 	/// <summary>
 	/// 现在是否处于藏起来的状态（收起动画播完、只剩看不见的那一条）。
@@ -1565,14 +1577,17 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	void ApplyTitlePlacement(RollEdge edge)
 	{
-		if (_titleEdge == edge)
+		bool floating = FloatsTitleBar;
+		if (_titleEdge == edge && _titleFloating == floating)
 		{
 			return;
 		}
 		_titleEdge = edge;
+		_titleFloating = floating;
 		bool vertical = edge is RollEdge.Left or RollEdge.Right;
 		int barIndex = edge is RollEdge.Top or RollEdge.Left ? 0 : 1;
-		var bar = new GridLength(TitleBarDip);
+		// 隐藏标题栏时那一行（列）不占位置，标题栏横跨整个分区、贴在原来那一侧浮在内容上面（见 ApplyTitleFloating）
+		var bar = new GridLength(floating ? 0 : TitleBarDip);
 		var rest = new GridLength(1, GridUnitType.Star);
 		LayoutRoot.RowDefinitions.Clear();
 		LayoutRoot.ColumnDefinitions.Clear();
@@ -1592,7 +1607,84 @@ internal partial class FenceWindow : Window
 		Grid.SetColumn(ContentHost, vertical ? 1 - barIndex : 0);
 		TitleContent.LayoutTransform = vertical ? new RotateTransform(90) : Transform.Identity;
 		TitleContent.Margin = vertical ? new Thickness(0, 10, 0, 4) : new Thickness(10, 0, 4, 0);
+		ApplyTitleFloating(edge, floating);
 		UpdateTabs();
+	}
+
+	/// <summary>
+	/// 隐藏标题栏时标题栏横跨整个分区、贴在原来那一侧，盖在内容上面；平时看不见也点不到，鼠标移到那一条时浮出来（SetTitlePeek）。
+	/// 不隐藏时恢复成占一行（列）的普通标题栏。
+	/// </summary>
+	void ApplyTitleFloating(RollEdge edge, bool floating)
+	{
+		bool vertical = edge is RollEdge.Left or RollEdge.Right;
+		Grid.SetRowSpan(TitleBar, floating && !vertical ? 2 : 1);
+		Grid.SetColumnSpan(TitleBar, floating && vertical ? 2 : 1);
+		Panel.SetZIndex(TitleBar, floating ? 1 : 0);
+		TitleBar.Height = floating && !vertical ? TitleBarDip : double.NaN;
+		TitleBar.Width = floating && vertical ? TitleBarDip : double.NaN;
+		TitleBar.VerticalAlignment = !floating || vertical ? VerticalAlignment.Stretch : edge == RollEdge.Top ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+		TitleBar.HorizontalAlignment = !floating || !vertical ? HorizontalAlignment.Stretch : edge == RollEdge.Left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+		_titlePeek = !floating;
+		UpdateTitlePeekVisuals(false);
+	}
+
+	/// <summary>
+	/// 隐藏标题栏的分区：鼠标移到标题栏那一条（或别的分区拖到这里、正在改名、菜单开着）时浮出标题栏，离开后藏起。
+	/// </summary>
+	void SetTitlePeek(bool peek)
+	{
+		if (!_titleFloating)
+		{
+			return;
+		}
+		// 改名、菜单开着时一直显示；正在拖标签时也不藏
+		peek |= TitleEditor.IsVisible || _menuOpen || _draggedTab != null || MergeHint.IsVisible;
+		if (peek == _titlePeek)
+		{
+			return;
+		}
+		_titlePeek = peek;
+		UpdateTitlePeekVisuals(true);
+	}
+
+	void UpdateTitlePeekVisuals(bool animate)
+	{
+		bool shown = _titlePeek || !_titleFloating;
+		TitleBar.IsHitTestVisible = shown;
+		TitleBar.Background = _titleFloating ? _floatingTitleBackground : _titleBackground;
+		var animation = new DoubleAnimation(shown ? 1 : 0, TimeSpan.FromMilliseconds(animate ? (shown ? 90 : 160) : 0));
+		TitleBar.BeginAnimation(OpacityProperty, animation);
+	}
+
+	/// <summary>
+	/// 鼠标在标题栏原来那一条（分区边缘往里一个标题栏的厚度）里时，隐藏的标题栏浮出来。
+	/// </summary>
+	protected override void OnPreviewMouseMove(MouseEventArgs e)
+	{
+		base.OnPreviewMouseMove(e);
+		if (!_titleFloating || _titleEdge is not RollEdge edge)
+		{
+			return;
+		}
+		var point = e.GetPosition(this);
+		double strip = TitleBarDip + FrameBorderDip;
+		bool inStrip = edge switch
+		{
+			RollEdge.Top => point.Y <= strip,
+			RollEdge.Bottom => point.Y >= ActualHeight - strip,
+			RollEdge.Left => point.X <= strip,
+			RollEdge.Right => point.X >= ActualWidth - strip,
+		};
+		SetTitlePeek(inStrip || TitleBar.IsMouseCaptured);
+	}
+
+	void SetShowTitleBar(bool? show)
+	{
+		Model.ShowTitleBar = show;
+		UpdateRollVisuals();
+		_manager.SyncGroup(this);
+		_manager.SaveSoon();
 	}
 
 	/// <summary>
@@ -1808,6 +1900,8 @@ internal partial class FenceWindow : Window
 		SetDropHighlight(on);
 		bool vertical = _titleEdge is RollEdge.Left or RollEdge.Right;
 		MergeHint.Visibility = on && !vertical ? Visibility.Visible : Visibility.Collapsed;
+		// 隐藏标题栏的分区：拖到它原来标题栏的位置上时浮出标题栏，看得出松手会合并进来
+		SetTitlePeek(on);
 	}
 
 	/// <summary>
@@ -1863,7 +1957,12 @@ internal partial class FenceWindow : Window
 		// 背景调成全透明、只留图标时不会剩一条灰底；至少留 1/255，标题栏照样能拖（见上面背景色的说明）
 		double titleScale = Math.Min(1, opacity / 0.45);
 		byte titleAlpha = (byte)Math.Max(1, Math.Round((light ? 0x12 : 0x30) * titleScale));
-		TitleBar.Background = Frozen(Color.FromArgb(titleAlpha, 0, 0, 0));
+		_titleBackground = Frozen(Color.FromArgb(titleAlpha, 0, 0, 0));
+		// 浮出来的标题栏盖在图标上，用接近不透明的底色（深色文字配浅底、白字配深底），带一点分区自己的颜色
+		_floatingTitleBackground = light
+				? Frozen(Color.FromArgb(0xE6, (byte)(baseColor.R / 2 + 0x7F), (byte)(baseColor.G / 2 + 0x7F), (byte)(baseColor.B / 2 + 0x7F)))
+				: Frozen(Color.FromArgb(0xD9, (byte)(baseColor.R / 3), (byte)(baseColor.G / 3), (byte)(baseColor.B / 3)));
+		TitleBar.Background = _titleFloating ? _floatingTitleBackground : _titleBackground;
 		Resources["FenceForeground"] = Frozen(light ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White);
 		Resources["FenceHover"] = Frozen(light ? Color.FromArgb(0x14, 0, 0, 0) : Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
 		Resources["FenceSelected"] = Frozen(light ? Color.FromArgb(0x1E, 0, 0, 0) : Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -2551,6 +2650,7 @@ internal partial class FenceWindow : Window
 	protected override void OnMouseLeave(MouseEventArgs e)
 	{
 		base.OnMouseLeave(e);
+		SetTitlePeek(false);
 		_revealTimer.Stop();
 		RestartTimer(_buttonsTimer);
 		if (_tempExpanded)
@@ -3604,6 +3704,7 @@ internal partial class FenceWindow : Window
 		TitleEditor.Text = Model.Title;
 		ApplyTitleEditorOrientation();
 		TitleEditor.Visibility = Visibility.Visible;
+		SetTitlePeek(true);
 		ShowTitleText(false);
 		Dispatcher.InvokeAsync(() =>
 		{
@@ -3634,6 +3735,7 @@ internal partial class FenceWindow : Window
 			return;
 		}
 		TitleEditor.Visibility = Visibility.Collapsed;
+		SetTitlePeek(IsMouseOver && TitleBar.IsMouseOver);
 		ShowTitleText(true);
 		var title = TitleEditor.Text.Trim();
 		if (accept && title.Length > 0 && title != Model.Title)
@@ -3718,6 +3820,7 @@ internal partial class FenceWindow : Window
 		if (!IsMouseOver)
 		{
 			RestartTimer(_buttonsTimer);
+			SetTitlePeek(false);
 		}
 	}
 
@@ -3837,6 +3940,13 @@ internal partial class FenceWindow : Window
 			new("关闭", () => SetAutoHide(false), Checked: Model.AutoHide == false, Radio: true),
 			separator,
 			new(Settings.AutoHide ? "跟随默认（开启）" : "跟随默认（关闭）", () => SetAutoHide(null), Checked: Model.AutoHide == null, Radio: true),
+		]));
+		items.Add(new("标题栏", Children:
+		[
+			new("显示", () => SetShowTitleBar(true), Checked: Model.ShowTitleBar == true, Radio: true),
+			new("隐藏（鼠标移到标题栏的位置时浮出）", () => SetShowTitleBar(false), Checked: Model.ShowTitleBar == false, Radio: true),
+			separator,
+			new(Settings.ShowTitleBars ? "跟随默认（显示）" : "跟随默认（隐藏）", () => SetShowTitleBar(null), Checked: Model.ShowTitleBar == null, Radio: true),
 		]));
 		items.Add(new("锁定分区", ToggleLock, Checked: Model.Locked));
 		if (Model.IsPortal)

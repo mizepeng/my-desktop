@@ -240,6 +240,14 @@
 						</StackPanel>
 					</Border>
 					<Border Style="{StaticResource Card}">
+						<CheckBox x:Name="ShowTitleBarsBox" Click="AutoHide_Changed">
+							<StackPanel>
+								<TextBlock Text="展开的分区显示标题栏" />
+								<TextBlock Style="{StaticResource Hint}" Text="关掉后标题栏平时藏起来，图标占满整个分区；鼠标移到标题栏原来的位置时浮出来，照常拖动、双击卷起、打开菜单。卷起的分区仍显示收起的那一条。单个分区可在分区菜单「标题栏」里另外设置" />
+							</StackPanel>
+						</CheckBox>
+					</Border>
+					<Border Style="{StaticResource Card}">
 						<CheckBox x:Name="AutoHideBox" Click="AutoHide_Changed">
 							<StackPanel>
 								<TextBlock Text="卷起的分区自动隐藏" />
