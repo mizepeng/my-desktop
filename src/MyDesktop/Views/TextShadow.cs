@@ -14,7 +14,8 @@ namespace MyDesktop.Views;
 /// 正文不带效果才和不加阴影时一样清楚。只有模糊阴影时浅色壁纸上反差不够，边缘清晰度只有资源管理器桌面的一半左右，看着还是虚（#10，实测对比）；
 /// 加上八个方向各 1 像素、每层 25% 的描边后和资源管理器相当，描边再浓就比系统桌面明显发黑。
 /// 副本的文字、字体、换行、截断、边距、可见性等都跟着正文。
-/// UseGdi 为 true 时（桌面图标层）不建副本，正文只参与排版、不显示，由 GdiText 用 ClearType 把名称连同阴影画成位图，对齐到整像素贴上去：
+/// UseGdi 为 true 时（桌面图标层、分区）不建副本，正文只参与排版、被裁掉不显示（不动它的不透明度，触发器照常生效），由 GdiText 用 ClearType 把名称连同阴影画成位图，
+/// 按正文的不透明度对齐到整像素贴上去；GdiBackground 不透明时（提示框）直接画在这个底色上，是真正的 ClearType：
 /// WPF 文字在透明窗口里竖笔画常落在半个像素上发虚，资源管理器桌面用的就是 GDI ClearType（见 docs/dev/constraints.md）。
 /// 隐私模式打码时（Privacy.NamesHidden，IsTitle 为 true 时看 Privacy.TitlesHidden）正文照常排版但被裁掉、不建副本，改画 Privacy.BlurText 的模糊位图。
 /// </summary>
@@ -50,7 +51,7 @@ internal sealed class TextShadow : Decorator
 	];
 
 	/// <summary>
-	/// 用 GDI 画名称，设在窗口上往下继承；默认 false，分区仍用 WPF 文字。
+	/// 用 GDI 画名称，设在窗口上往下继承；默认 false，用 WPF 文字。
 	/// </summary>
 	public static readonly DependencyProperty UseGdiProperty = DependencyProperty.RegisterAttached("UseGdi", typeof(bool), typeof(TextShadow),
 			new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits, (d, _) => (d as TextShadow)?.UpdateShadow()));
@@ -61,8 +62,21 @@ internal sealed class TextShadow : Decorator
 	public static readonly DependencyProperty IsTitleProperty = DependencyProperty.Register(nameof(IsTitle), typeof(bool), typeof(TextShadow),
 			new FrameworkPropertyMetadata(false, (d, _) => ((TextShadow)d).UpdatePrivacy()));
 
-	// GDI 画法下跟着正文的文字，变了就重画
+	/// <summary>
+	/// GDI 画法下文字后面的不透明底色（提示框的背景）：设了就把字直接画在这个颜色上，三个子像素各自混合，是真正的 ClearType；
+	/// 为 null 时（分区、桌面这类透明的底）按覆盖度画成带透明度的位图。
+	/// </summary>
+	public static readonly DependencyProperty GdiBackgroundProperty = DependencyProperty.Register(nameof(GdiBackground), typeof(Color?), typeof(TextShadow),
+			new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+	// GDI 画法下跟着正文的文字、不透明度和颜色，变了就重画
 	static readonly DependencyProperty GdiTextProperty = DependencyProperty.Register("GdiText", typeof(string), typeof(TextShadow),
+			new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+	static readonly DependencyProperty GdiOpacityProperty = DependencyProperty.Register("GdiOpacity", typeof(double), typeof(TextShadow),
+			new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+	static readonly DependencyProperty GdiForegroundProperty = DependencyProperty.Register("GdiForeground", typeof(Brush), typeof(TextShadow),
 			new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
 	readonly TextBlock _copy = new() { IsHitTestVisible = false };
@@ -97,6 +111,12 @@ internal sealed class TextShadow : Decorator
 	{
 		get => (double)GetValue(ShadowOpacityProperty);
 		set => SetValue(ShadowOpacityProperty, value);
+	}
+
+	public Color? GdiBackground
+	{
+		get => (Color?)GetValue(GdiBackgroundProperty);
+		set => SetValue(GdiBackgroundProperty, value);
 	}
 
 	public bool IsTitle
@@ -235,17 +255,25 @@ internal sealed class TextShadow : Decorator
 		{
 			if (_gdiText != null)
 			{
-				_gdiText.ClearValue(OpacityProperty);
+				if (_gdiText != _obscured)
+				{
+					_gdiText.ClearValue(ClipProperty);
+				}
 				_gdiText.IsVisibleChanged -= GdiText_IsVisibleChanged;
 				ClearValue(GdiTextProperty);
+				ClearValue(GdiOpacityProperty);
+				ClearValue(GdiForegroundProperty);
 				ClearValue(RenderOptions.BitmapScalingModeProperty);
 			}
 			_gdiText = text;
 			if (text != null)
 			{
-				text.Opacity = 0;
+				// 正文裁掉不显示，不动不透明度：模板里的触发器（飞行中隐藏、标签的淡显等）要照常改它，画位图时跟着
+				text.Clip = Geometry.Empty;
 				text.IsVisibleChanged += GdiText_IsVisibleChanged;
 				SetBinding(GdiTextProperty, new Binding(nameof(TextBlock.Text)) { Source = text });
+				SetBinding(GdiOpacityProperty, new Binding(nameof(TextBlock.Opacity)) { Source = text });
+				SetBinding(GdiForegroundProperty, new Binding(nameof(TextBlock.Foreground)) { Source = text });
 				// 位图按物理像素一比一贴上去，不插值
 				RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.NearestNeighbor);
 			}
@@ -286,7 +314,11 @@ internal sealed class TextShadow : Decorator
 		}
 		if (_obscured != null)
 		{
-			_obscured.ClearValue(ClipProperty);
+			// GDI 画法下正文本来就裁掉着
+			if (_obscured != _gdiText)
+			{
+				_obscured.ClearValue(ClipProperty);
+			}
 			_obscured.IsVisibleChanged -= GdiText_IsVisibleChanged;
 			if (_gdiText == null)
 			{
@@ -314,7 +346,7 @@ internal sealed class TextShadow : Decorator
 	}
 
 	/// <summary>
-	/// 打码：按正文排好的大小画模糊位图，跟着正文的变换（竖排标题转过 90°）贴上去，不透明度跟着正文（GDI 画法下正文一直是透明的，不跟）。
+	/// 打码：按正文排好的大小画模糊位图，跟着正文的变换（竖排标题转过 90°）贴上去，不透明度跟着正文。
 	/// </summary>
 	void RenderObscured(DrawingContext dc, TextBlock text)
 	{
@@ -333,7 +365,7 @@ internal sealed class TextShadow : Decorator
 		var group = new DrawingGroup
 		{
 			Transform = text.TransformToVisual(this) as Transform ?? Transform.Identity,
-			Opacity = _gdiText == null ? text.Opacity : 1,
+			Opacity = text.Opacity,
 		};
 		RenderOptions.SetBitmapScalingMode(group, BitmapScalingMode.Linear);
 		group.Children.Add(new ImageDrawing(_blur, new Rect(0, 0, text.ActualWidth, text.ActualHeight)));
@@ -373,7 +405,7 @@ internal sealed class TextShadow : Decorator
 		var request = new GdiText.Request(text.Text, FaceName(text.FontFamily), (int)Math.Round(text.FontSize * scale), text.FontWeight.ToOpenTypeWeight(),
 				text.FontStyle != FontStyles.Normal, Align(text.TextAlignment), text.TextWrapping != TextWrapping.NoWrap, text.TextTrimming != TextTrimming.None,
 				(int)Math.Round(text.ActualWidth * scale), Math.Max(1, (int)Math.Round(text.ActualHeight / lineHeight)),
-				(text.Foreground as SolidColorBrush)?.Color ?? Colors.White, shadow, 96 * scale);
+				(text.Foreground as SolidColorBrush)?.Color ?? Colors.White, GdiBackground is null ? shadow : null, 96 * scale, GdiBackground);
 		if (request != _gdiRequest)
 		{
 			_gdi = GdiText.Render(request);
@@ -381,7 +413,20 @@ internal sealed class TextShadow : Decorator
 		}
 		var bitmap = _gdi!.Bitmap;
 		int pad = _gdi.Padding;
+		double opacity = text.Opacity;
+		if (opacity <= 0)
+		{
+			return;
+		}
+		if (opacity < 1)
+		{
+			dc.PushOpacity(opacity);
+		}
 		dc.DrawImage(bitmap, new Rect((left - pad) / scale - self.X, (top - pad) / scale - self.Y, bitmap.PixelWidth / scale, bitmap.PixelHeight / scale));
+		if (opacity < 1)
+		{
+			dc.Pop();
+		}
 	}
 
 	/// <summary>

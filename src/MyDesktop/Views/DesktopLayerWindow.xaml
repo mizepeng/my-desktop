@@ -19,6 +19,7 @@
 		FontSize="12">
 
 	<Window.Resources>
+		<Style TargetType="ToolTip" BasedOn="{StaticResource GdiToolTip}" />
 		<!-- 以下尺寸按资源管理器的图标大小和间距在代码中更新 -->
 		<sys:Double x:Key="IconSize">48</sys:Double>
 		<sys:Double x:Key="CellWidth">76</sys:Double>

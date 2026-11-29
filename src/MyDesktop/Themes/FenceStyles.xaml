@@ -294,4 +294,31 @@
 		<Setter Property="SelectionBrush" Value="#FF3B82F6" />
 	</Style>
 
+
+	<!-- 分区和桌面图标层的提示框：透明窗口里的 WPF 文字只有灰度抗锯齿、竖笔画落在半个像素上发虚（见 docs/dev/constraints.md），
+	     提示框的底色不透明，名称交给 TextShadow 用 GDI 直接画在这个底色上，是真正的 ClearType。颜色和 WPF 默认的提示框相近 -->
+	<Color x:Key="GdiToolTipBackgroundColor">#FFF9F9F9</Color>
+	<Style x:Key="GdiToolTip" TargetType="ToolTip">
+		<Setter Property="Foreground" Value="#FF1F1F1F" />
+		<Setter Property="HasDropShadow" Value="False" />
+		<Setter Property="Template">
+			<Setter.Value>
+				<ControlTemplate TargetType="ToolTip">
+					<Border Padding="7,4,7,5" BorderBrush="#FFCCCCCC" BorderThickness="1" CornerRadius="4" UseLayoutRounding="True" SnapsToDevicePixels="True">
+						<Border.Background>
+							<SolidColorBrush Color="{StaticResource GdiToolTipBackgroundColor}" />
+						</Border.Background>
+						<local:TextShadow local:TextShadow.UseGdi="True" GdiBackground="{StaticResource GdiToolTipBackgroundColor}">
+							<!-- Display 模式按 GDI 的字宽排版，GDI 画出来的换行和宽度才和 WPF 排好的一致 -->
+							<TextBlock MaxWidth="420"
+									TextOptions.TextFormattingMode="Display"
+									Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+									TextWrapping="Wrap"
+									Foreground="{TemplateBinding Foreground}" />
+						</local:TextShadow>
+					</Border>
+				</ControlTemplate>
+			</Setter.Value>
+		</Setter>
+	</Style>
 </ResourceDictionary>

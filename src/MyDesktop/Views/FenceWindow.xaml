@@ -17,6 +17,7 @@
 		UseLayoutRounding="True"
 		SnapsToDevicePixels="True"
 		TextOptions.TextFormattingMode="Display"
+		local:TextShadow.UseGdi="True"
 		FontSize="12">
 
 	<Window.Resources>
@@ -36,6 +37,7 @@
 		<Thickness x:Key="ListNameMargin">0,2,0,0</Thickness>
 
 		<Style TargetType="ScrollBar" BasedOn="{StaticResource FenceScrollBar}" />
+		<Style TargetType="ToolTip" BasedOn="{StaticResource GdiToolTip}" />
 
 		<ItemsPanelTemplate x:Key="IconsPanel">
 			<WrapPanel Orientation="Horizontal" />

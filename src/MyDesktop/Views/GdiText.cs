@@ -18,9 +18,10 @@ internal static class GdiText
 {
 	/// <summary>
 	/// 要画的名称。宽度、行数、行高都是物理像素；Shadow 为 null 时不画阴影。
+	/// Background 不为空时（提示框这类不透明的底）把字直接画在这个颜色上，三个子像素各自按覆盖度混合，得到不透明的真正 ClearType，不画阴影。
 	/// </summary>
 	internal sealed record Request(string Text, string Face, int FontPixels, int Weight, bool Italic, uint Align, bool Wrap, bool Ellipsis,
-			int Width, int Lines, Color Foreground, ShadowSpec? Shadow, double Dpi);
+			int Width, int Lines, Color Foreground, ShadowSpec? Shadow, double Dpi, Color? Background = null);
 
 	/// <summary>
 	/// 阴影：文字覆盖度高斯模糊（Sigma 为标准差，物理像素）后乘 Strength（超过 1 的部分截掉），向右下各挪 Offset 个像素。
@@ -63,8 +64,9 @@ internal static class GdiText
 			var textRect = new RECT(pad, pad, pad + request.Width, pad + request.Lines * lineHeight);
 			// 白字画在黑底上，各通道就是覆盖度（ClearType 时三个子像素各不相同）
 			var coverage = Draw(dc, width, height, 0xFFFFFF, request.Text, textRect, format);
-			var shadow = ShadowAlpha(coverage, width, height, request.Shadow);
-			var pixels = Compose(coverage, shadow, request.Foreground);
+			var pixels = request.Background is Color background
+					? ComposeOpaque(coverage, request.Foreground, background)
+					: Compose(coverage, ShadowAlpha(coverage, width, height, request.Shadow), request.Foreground);
 			var bitmap = BitmapSource.Create(width, height, request.Dpi, request.Dpi, PixelFormats.Pbgra32, null, pixels, width * 4);
 			bitmap.Freeze();
 			return new Result(bitmap, pad);
@@ -203,6 +205,24 @@ internal static class GdiText
 			pixels[i * 4 + 1] = ToByte(g * foreground.G / 255.0);
 			pixels[i * 4 + 2] = ToByte(r * foreground.R / 255.0);
 			pixels[i * 4 + 3] = ToByte(alpha);
+		}
+		return pixels;
+	}
+
+	/// <summary>
+	/// 画在不透明的底色上：每个子像素按自己的覆盖度在底色和文字颜色之间混合，和系统在不透明窗口里画的 ClearType 一样。
+	/// </summary>
+	static byte[] ComposeOpaque(int[] coverage, Color foreground, Color background)
+	{
+		var pixels = new byte[coverage.Length * 4];
+		for (int i = 0; i < coverage.Length; i++)
+		{
+			int c = coverage[i];
+			double r = ((c >> 16) & 255) / 255.0, g = ((c >> 8) & 255) / 255.0, b = (c & 255) / 255.0;
+			pixels[i * 4] = ToByte((background.B + (foreground.B - background.B) * b) / 255.0);
+			pixels[i * 4 + 1] = ToByte((background.G + (foreground.G - background.G) * g) / 255.0);
+			pixels[i * 4 + 2] = ToByte((background.R + (foreground.R - background.R) * r) / 255.0);
+			pixels[i * 4 + 3] = 255;
 		}
 		return pixels;
 	}
