@@ -249,8 +249,10 @@ internal partial class FenceWindow : Window
 	/// <summary>
 	/// 标题栏上的一个标签，对应标签组里的一个分区。
 	/// </summary>
-	public sealed class FenceTab(FenceWindow window, bool isActive, bool isVertical, bool isFilled)
+	public sealed class FenceTab(FenceWindow window, bool isActive, bool isVertical, bool isFilled) : INotifyPropertyChanged
 	{
+		public event PropertyChangedEventHandler? PropertyChanged;
+
 		public bool IsFilled => isFilled;
 
 		public FenceWindow Window => window;
@@ -268,6 +270,22 @@ internal partial class FenceWindow : Window
 		public bool IsPortal => window.Model.IsPortal;
 
 		public ImageSource? FolderIcon => window.Model.IsPortal ? ShellIconLoader.FolderIcon : null;
+
+		public bool IsPasswordLocked => window.Model.PasswordLocked;
+
+		public string LockGlyph => window.IsLockedAway ? "\uE72E" : "\uE785";
+
+		public string LockToolTip => window.IsLockedAway ? "验证后显示内容" : "立即锁上";
+
+		/// <summary>
+		/// 这个分区的密码锁状态变了，原地刷新对应标签上的锁图标，不重建整条标签。
+		/// </summary>
+		public void NotifyLockChanged()
+		{
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPasswordLocked)));
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LockGlyph)));
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LockToolTip)));
+		}
 	}
 
 	public FenceSettings Model { get; }
@@ -1803,6 +1821,7 @@ internal partial class FenceWindow : Window
 		// 横放的标题栏在子文件夹里时显示逐级能点的路径，代替整行的标题
 		bool crumbs = _subFolder != null && !tabbed && !vertical;
 		TabStrip.Visibility = !tabbed ? Visibility.Collapsed : show ? Visibility.Visible : Visibility.Hidden;
+		SingleTitleHost.Visibility = tabbed ? Visibility.Collapsed : show ? Visibility.Visible : Visibility.Hidden;
 		TitleText.Visibility = tabbed || vertical || crumbs ? Visibility.Collapsed : show ? Visibility.Visible : Visibility.Hidden;
 		Breadcrumb.Visibility = !crumbs ? Visibility.Collapsed : show ? Visibility.Visible : Visibility.Hidden;
 		VerticalTitleText.Visibility = !tabbed && vertical && show ? Visibility.Visible : Visibility.Collapsed;
@@ -2563,17 +2582,18 @@ internal partial class FenceWindow : Window
 	}
 
 	/// <summary>
-	/// 标题栏左侧的角标：映射分区的文件夹图标、锁定。合并成标签页后文件夹图标改到各自的标签上，这里只剩整组一致的锁定。
+	/// 标题栏角标：映射分区的文件夹图标、锁定、单分区标题旁的密码锁按钮。合并成标签页后文件夹图标和密码锁都改到各自标签上。
 	/// </summary>
 	void UpdateBadges()
 	{
+		bool tabbed = TabStrip.ItemsSource != null;
 		FilterButton.Visibility = Model.IsPortal && !IsLockedAway ? Visibility.Visible : Visibility.Collapsed;
-		LockButton.Visibility = Model.PasswordLocked ? Visibility.Visible : Visibility.Collapsed;
+		LockButton.Visibility = Model.PasswordLocked && !tabbed ? Visibility.Visible : Visibility.Collapsed;
 		LockButton.Content = IsLockedAway ? "\uE72E" : "\uE785";
 		LockButton.ToolTip = IsLockedAway ? "验证后显示内容" : "立即锁上";
 		// 竖放的标题栏整体转了 90°，锁图标转回来保持正立
 		LockButton.LayoutTransform = _titleEdge is RollEdge.Left or RollEdge.Right ? new RotateTransform(-90) : Transform.Identity;
-		bool portal = Model.IsPortal && TabStrip.ItemsSource == null;
+		bool portal = Model.IsPortal && !tabbed;
 		PortalIcon.Source = portal ? ShellIconLoader.FolderIcon : null;
 		PortalIcon.Visibility = portal ? Visibility.Visible : Visibility.Collapsed;
 		// 竖放的标题栏整体转了 90°，图标转回来保持正立
@@ -4657,6 +4677,18 @@ internal partial class FenceWindow : Window
 		{
 			UpdateBadges();
 		}
+		foreach (var window in _manager.TabsOf(this))
+		{
+			window.NotifyTabLockChanged(this);
+		}
+	}
+
+	internal void NotifyTabLockChanged(FenceWindow target)
+	{
+		if (TabStrip.ItemsSource is List<FenceTab> tabs && tabs.FirstOrDefault(t => t.Window == target) is FenceTab tab)
+		{
+			tab.NotifyLockChanged();
+		}
 	}
 
 	/// <summary>
@@ -4733,7 +4765,7 @@ internal partial class FenceWindow : Window
 	}
 
 	/// <summary>
-	/// 标题栏的锁按钮：锁着时验证后露出内容，解锁着时立即锁上。
+	/// 单分区标题旁的锁按钮：锁着时验证后露出内容，解锁着时立即锁上。
 	/// </summary>
 	void LockButton_Click(object sender, RoutedEventArgs e)
 	{
@@ -4748,9 +4780,42 @@ internal partial class FenceWindow : Window
 	}
 
 	/// <summary>
+	/// 标签上的锁按钮：点的不是当前标签时先切过去，再验证解锁或立即锁上。
+	/// </summary>
+	async void TabLockButton_Click(object sender, RoutedEventArgs e)
+	{
+		e.Handled = true;
+		if ((sender as FrameworkElement)?.DataContext is not FenceTab tab)
+		{
+			return;
+		}
+		var target = tab.Window;
+		if (target != this)
+		{
+			try
+			{
+				await _manager.ActivateTabAsync(target, true);
+			}
+			catch (Exception ex)
+			{
+				Log.Error($"切换到标签「{target.Model.Title}」失败", ex);
+				return;
+			}
+		}
+		if (target.IsLockedAway)
+		{
+			target.UnlockByUser();
+		}
+		else
+		{
+			target.Relock();
+		}
+	}
+
+	/// <summary>
 	/// 点锁着的分区或锁按钮：通过验证就露出内容，之后卷起或鼠标离开分区时重新锁上。
 	/// </summary>
-	async void UnlockByUser()
+	internal async void UnlockByUser()
 	{
 		try
 		{

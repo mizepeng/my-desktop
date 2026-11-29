@@ -284,6 +284,14 @@
 		</Setter>
 	</Style>
 
+	<!-- 标题文字旁的密码锁按钮（单分区标题右侧、合并标签的标题右侧），比标题栏右侧按钮更紧凑以贴合标签高度 -->
+	<Style x:Key="FenceInlineLockButton" TargetType="Button" BasedOn="{StaticResource FenceTitleButton}">
+		<Setter Property="Width" Value="20" />
+		<Setter Property="Height" Value="20" />
+		<Setter Property="Margin" Value="0" />
+		<Setter Property="Cursor" Value="Hand" />
+	</Style>
+
 	<Style x:Key="RenameBoxStyle" TargetType="TextBox">
 		<Setter Property="Background" Value="White" />
 		<Setter Property="Foreground" Value="#FF1F1F1F" />
