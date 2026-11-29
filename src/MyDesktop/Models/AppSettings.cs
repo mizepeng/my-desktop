@@ -670,6 +670,11 @@ public sealed class FenceSettings
 	public List<string> CustomOrder { get; set; } = [];
 
 	/// <summary>
+	/// 置顶的图标（右键「在分区里置顶」）：不管按什么排序，都按置顶的先后排在最前面；键和 CustomOrder 一样。自由摆放时不起作用。
+	/// </summary>
+	public List<string> Pinned { get; set; } = [];
+
+	/// <summary>
 	/// 自由摆放（#35，只在图标视图、映射分区的顶层起作用）：图标放在各自的格子里，中间可以留空，见 Views/FreeGridPanel。
 	/// 没记格子的图标按 SortBy 的顺序接在最后面；关掉后回到按 SortBy 排列，FreeCells 留着，下次打开时清空重新开始。
 	/// </summary>
@@ -681,7 +686,7 @@ public sealed class FenceSettings
 	public List<FreeCell> FreeCells { get; set; } = [];
 
 	/// <summary>
-	/// 项目改名或换了位置：自定义顺序和自由摆放的格子跟着换成新的键，图标留在原位置。
+	/// 项目改名或换了位置：自定义顺序、置顶和自由摆放的格子跟着换成新的键，图标留在原位置。
 	/// </summary>
 	public void RenameKey(string oldKey, string newKey)
 	{
@@ -689,6 +694,11 @@ public sealed class FenceSettings
 		if (order >= 0)
 		{
 			CustomOrder[order] = newKey;
+		}
+		int pinned = Pinned.FindIndex(k => string.Equals(k, oldKey, StringComparison.OrdinalIgnoreCase));
+		if (pinned >= 0)
+		{
+			Pinned[pinned] = newKey;
 		}
 		foreach (var cell in FreeCells.Where(c => string.Equals(c.Key, oldKey, StringComparison.OrdinalIgnoreCase)))
 		{

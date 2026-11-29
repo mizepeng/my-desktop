@@ -1407,6 +1407,7 @@ internal sealed class FenceManager
 			int removed = window.Model.Members.RemoveAll(set.Contains);
 			window.Model.CustomOrder.RemoveAll(set.Contains);
 			window.Model.FreeCells.RemoveAll(c => set.Contains(c.Key));
+			window.Model.Pinned.RemoveAll(set.Contains);
 			if (removed > 0)
 			{
 				window.RefreshItems();

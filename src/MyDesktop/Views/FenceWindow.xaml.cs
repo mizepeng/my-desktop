@@ -1676,7 +1676,9 @@ internal partial class FenceWindow : Window
 		}
 		var point = e.GetPosition(this);
 		double strip = TitleBarDip + FrameBorderDip;
-		bool inStrip = edge switch
+		// 弹出右键菜单等时会收到鼠标在窗口外的移动，不算
+		bool inside = point.X >= 0 && point.Y >= 0 && point.X <= ActualWidth && point.Y <= ActualHeight;
+		bool inStrip = inside && edge switch
 		{
 			RollEdge.Top => point.Y <= strip,
 			RollEdge.Bottom => point.Y >= ActualHeight - strip,
@@ -3115,8 +3117,19 @@ internal partial class FenceWindow : Window
 			SortField.Custom => (a, b) => Rank(a).CompareTo(Rank(b)),
 		};
 		int direction = !custom && Model.SortDescending ? -1 : 1;
+		// 置顶的图标按置顶的先后排在最前面（只记映射的文件夹本身，子文件夹里不置顶）
+		var pinned = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+		for (int i = 0; _subFolder == null && i < Model.Pinned.Count; i++)
+		{
+			pinned.TryAdd(Model.Pinned[i], i);
+		}
+		int PinRank(FenceItem item) => pinned.TryGetValue(OrderKey(item), out int index) ? index : int.MaxValue;
 		items.Sort((a, b) =>
 		{
+			if (pinned.Count > 0 && PinRank(a).CompareTo(PinRank(b)) is int pin && pin != 0)
+			{
+				return pin;
+			}
 			// 与资源管理器一致：文件夹始终排在文件前面（自定义顺序完全按用户的摆放）
 			if (!custom && a.IsFolder != b.IsFolder)
 			{
@@ -4118,6 +4131,13 @@ internal partial class FenceWindow : Window
 			{
 				extras.Add(new ExtraMenuItem("移回桌面", () => MoveToDesktop(paths)));
 			}
+			// 置顶只管本分区里选中的；自由摆放时位置由格子决定，子文件夹里不记顺序，都不显示
+			var own = items.Where(_items.Contains).Select(OrderKey).ToList();
+			if (own.Count > 0 && !UsesFreeLayout && _subFolder == null)
+			{
+				bool allPinned = own.All(k => Model.Pinned.Contains(k, StringComparer.OrdinalIgnoreCase));
+				extras.Add(new ExtraMenuItem(allPinned ? "取消置顶" : "在分区里置顶", () => SetPinned(own, !allPinned)));
+			}
 			// 映射分区显示的是文件夹本身，整理规则只往桌面分区里归
 			if (!Model.IsPortal)
 			{
@@ -4146,6 +4166,21 @@ internal partial class FenceWindow : Window
 			_menuOpen = false;
 			ScheduleRefresh();
 		}
+	}
+
+	/// <summary>
+	/// 置顶或取消置顶：新置顶的按现在的先后排在已置顶的后面。
+	/// </summary>
+	void SetPinned(List<string> keys, bool pin)
+	{
+		var set = keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		Model.Pinned.RemoveAll(set.Contains);
+		if (pin)
+		{
+			Model.Pinned.AddRange(keys);
+		}
+		RefreshItems();
+		_manager.SaveSoon();
 	}
 
 	void SetSort(SortField field, bool descending)
