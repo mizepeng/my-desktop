@@ -2058,6 +2058,10 @@ internal partial class FenceWindow : Window
 		Resources["FenceSelected"] = Frozen(light ? Color.FromArgb(0x1E, 0, 0, 0) : Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
 		Resources["FenceSelectedBorder"] = Frozen(light ? Color.FromArgb(0x40, 0, 0, 0) : Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF));
 		Resources["TextShadow"] = Settings.TextShadow && !light ? TextShadowEffect : null;
+		// 图标和文字跟着背景一起变淡（设置「外观」里的开关），至少留 10%
+		double content = Settings.ContentFollowsOpacity ? Math.Max(0.1, opacity) : 1;
+		ContentHost.Opacity = content;
+		TitleContent.Opacity = content;
 		UpdateRollVisuals();
 	}
 

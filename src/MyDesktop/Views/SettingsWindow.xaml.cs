@@ -153,6 +153,7 @@ internal partial class SettingsWindow : Window
 		PortalExplorerBox.IsChecked = Settings.OpenPortalFoldersInExplorer;
 		AutoOrganizeBox.IsChecked = Settings.AutoOrganize;
 		TextShadowBox.IsChecked = Settings.TextShadow;
+		ContentOpacityBox.IsChecked = Settings.ContentFollowsOpacity;
 		BackgroundBox.ItemsSource = Enum.GetValues<BackgroundEffect>().Select(b => b.DisplayName()).ToList();
 		BackgroundBox.SelectedIndex = (int)Settings.DefaultBackground;
 		BorderBox.IsChecked = Settings.DefaultBorder;
@@ -449,6 +450,9 @@ internal partial class SettingsWindow : Window
 		bool shadowChanged = Settings.TextShadow != textShadow;
 		bool border = BorderBox.IsChecked == true;
 		bool borderChanged = Settings.DefaultBorder != border;
+		bool contentOpacity = ContentOpacityBox.IsChecked == true;
+		bool contentOpacityChanged = Settings.ContentFollowsOpacity != contentOpacity;
+		Settings.ContentFollowsOpacity = contentOpacity;
 		bool desktopMenu = DesktopMenuBox.IsChecked == true;
 		bool desktopMenuChanged = Settings.DesktopContextMenu != desktopMenu;
 		bool names = ShowIconNamesBox.IsChecked == true;
@@ -485,7 +489,7 @@ internal partial class SettingsWindow : Window
 		{
 			_manager.RefreshAllItems();
 		}
-		if (shadowChanged || borderChanged)
+		if (shadowChanged || borderChanged || contentOpacityChanged)
 		{
 			_manager.RefreshAllAppearance();
 		}
@@ -1077,6 +1081,7 @@ internal partial class SettingsWindow : Window
 			case "外观":
 				Settings.DefaultColor = defaults.DefaultColor;
 				Settings.DefaultOpacity = defaults.DefaultOpacity;
+				Settings.ContentFollowsOpacity = defaults.ContentFollowsOpacity;
 				Settings.DefaultBackground = defaults.DefaultBackground;
 				Settings.BlurRadius = defaults.BlurRadius;
 				_manager.Wallpaper.BlurRadius = defaults.BlurRadius;

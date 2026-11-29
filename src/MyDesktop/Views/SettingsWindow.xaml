@@ -408,6 +408,14 @@
 						</DockPanel>
 					</Border>
 					<Border Style="{StaticResource Card}">
+						<CheckBox x:Name="ContentOpacityBox" Click="Setting_Changed">
+							<StackPanel>
+								<TextBlock Text="图标和文字也跟着变淡" />
+								<TextBlock Style="{StaticResource Hint}" Text="打开后分区里的图标、名称和标题按背景的不透明度一起变淡，整体统一（最低 10%）；关闭时不透明度只管背景。单独设置过不透明度的分区按它自己的值" />
+							</StackPanel>
+						</CheckBox>
+					</Border>
+					<Border Style="{StaticResource Card}">
 						<StackPanel>
 							<DockPanel>
 								<ComboBox x:Name="BackgroundBox" Width="190" DockPanel.Dock="Right" SelectionChanged="BackgroundBox_SelectionChanged" />

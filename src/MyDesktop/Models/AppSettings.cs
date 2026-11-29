@@ -418,6 +418,12 @@ public sealed class AppSettings
 
 	public double DefaultOpacity { get; set; } = 0.25;
 
+	/// <summary>
+	/// 图标和文字跟着分区背景的不透明度一起变（分区单独设置的不透明度也算），整体统一；默认关，不透明度只管背景。
+	/// 至少留 10%，调到 0% 时也看得出分区在哪里。
+	/// </summary>
+	public bool ContentFollowsOpacity { get; set; }
+
 	public double CornerRadius { get; set; } = 8;
 
 	public IconSizeMode DefaultIconSize { get; set; } = IconSizeMode.Medium;
