@@ -152,6 +152,8 @@ internal partial class FenceWindow : Window
 	bool _dragInside;
 	int _dragVersion;
 	int _insertIndex = -1;
+	// 自由摆放时拖动经过、松手会放进去的格子
+	(int Column, int Row)? _freeDropCell;
 	readonly DropPreview _dropPreview = new();
 	readonly ItemDropForwarder _forwarder = new();
 	readonly ClickToRename _clickRename;
@@ -305,6 +307,11 @@ internal partial class FenceWindow : Window
 	/// 现在是否处于藏起来的状态（收起动画播完、只剩看不见的那一条）。
 	/// </summary>
 	bool _autoHidden;
+
+	/// <summary>
+	/// 自由摆放：只在图标视图、映射分区的顶层（和自定义顺序一样只记映射的文件夹本身）起作用。
+	/// </summary>
+	bool UsesFreeLayout => Model.FreeLayout && Model.View == FenceView.Icons && _subFolder == null;
 
 	IconSizeMode EffectiveIconSize => Model.IconSize ?? Settings.DefaultIconSize;
 
@@ -2127,13 +2134,13 @@ internal partial class FenceWindow : Window
 			_expandedName.IsNameExpanded = false;
 			_expandedName = null;
 		}
-		var (panel, template) = view switch
+		var template = view switch
 		{
-			FenceView.Icons => ("IconsPanel", "IconTemplate"),
-			FenceView.List => ("ListPanel", "ListTemplate"),
-			FenceView.Details => ("DetailsPanel", "DetailsTemplate"),
+			FenceView.Icons => "IconTemplate",
+			FenceView.List => "ListTemplate",
+			FenceView.Details => "DetailsTemplate",
 		};
-		ItemsList.ItemsPanel = (ItemsPanelTemplate)FindResource(panel);
+		UpdateItemsPanel();
 		ItemsList.ItemTemplate = (DataTemplate)FindResource(template);
 		ItemsList.ItemContainerStyle = (Style)FindResource(view == FenceView.Icons ? "FenceItemContainer" : "FenceListItemContainer");
 		DetailsHeader.Visibility = view == FenceView.Details ? Visibility.Visible : Visibility.Collapsed;
@@ -2142,6 +2149,24 @@ internal partial class FenceWindow : Window
 		foreach (var item in _items)
 		{
 			RequestIcon(item);
+		}
+	}
+
+	/// <summary>
+	/// 按视图和是否自由摆放换图标的排列方式；没变时不换，免得重新生成所有图标。
+	/// </summary>
+	void UpdateItemsPanel()
+	{
+		var key = UsesFreeLayout ? "FreePanel" : Model.View switch
+		{
+			FenceView.Icons => "IconsPanel",
+			FenceView.List => "ListPanel",
+			FenceView.Details => "DetailsPanel",
+		};
+		var panel = (ItemsPanelTemplate)FindResource(key);
+		if (ItemsList.ItemsPanel != panel)
+		{
+			ItemsList.ItemsPanel = panel;
 		}
 	}
 
@@ -2861,6 +2886,7 @@ internal partial class FenceWindow : Window
 		}
 		var fresh = IsDesktopFence ? LoadMembers() : LoadFolder();
 		Sort(fresh);
+		ApplyFreeCells(fresh);
 		SyncItems(fresh);
 		foreach (var item in fresh)
 		{
@@ -3103,6 +3129,105 @@ internal partial class FenceWindow : Window
 			}
 			return result * direction;
 		});
+	}
+
+	/// <summary>
+	/// 自由摆放：按记下的格子设好每个图标的位置，没记的为 -1（接在最后面排）；不是自由摆放时都清成 -1。
+	/// </summary>
+	void ApplyFreeCells(List<FenceItem> items)
+	{
+		var cells = new Dictionary<string, FreeCell>(StringComparer.OrdinalIgnoreCase);
+		if (UsesFreeLayout)
+		{
+			foreach (var cell in Model.FreeCells)
+			{
+				cells.TryAdd(cell.Key, cell);
+			}
+		}
+		foreach (var item in items)
+		{
+			var cell = cells.GetValueOrDefault(OrderKey(item));
+			item.FreeColumn = cell?.Column ?? -1;
+			item.FreeRow = cell?.Row ?? -1;
+		}
+		FindDescendant<FreeGridPanel>(ItemsList)?.InvalidateMeasure();
+	}
+
+	/// <summary>
+	/// 自由摆放时把这些项目（OrderKey 形式的键）挪到 target 格子：按现在的先后依次放进从 target 开始、没被别的图标占着的格子；
+	/// target 为空时不挪。挪之前把所有图标现在所在的格子都记下来，没记过格子的图标不会因为别的图标挪动而跳位置。
+	/// </summary>
+	void MoveToFreeCell(IReadOnlyList<string> keys, (int Column, int Row)? target)
+	{
+		if (target is not (int column, int row) || FindDescendant<FreeGridPanel>(ItemsList) is not FreeGridPanel panel)
+		{
+			return;
+		}
+		int columns = panel.Columns;
+		var placed = new Dictionary<string, (int Column, int Row)>(StringComparer.OrdinalIgnoreCase);
+		// 现在看不到的图标（桌面分区暂时不在桌面上的成员）留着原来的记录
+		foreach (var cell in Model.FreeCells)
+		{
+			placed.TryAdd(cell.Key, (cell.Column, cell.Row));
+		}
+		var shown = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+		foreach (var item in _items)
+		{
+			var key = OrderKey(item);
+			if (ItemsList.ItemContainerGenerator.ContainerFromItem(item) is UIElement container && panel.CellOf(container) is { } cell)
+			{
+				placed[key] = cell;
+				shown.TryAdd(key, cell.Row * columns + cell.Column);
+			}
+		}
+		// 挪动的图标按现在的先后排，新放进来的（还没显示）排在后面
+		var queue = keys.Distinct(StringComparer.OrdinalIgnoreCase)
+				.OrderBy(k => shown.TryGetValue(k, out int index) ? index : int.MaxValue)
+				.ToList();
+		foreach (var key in queue)
+		{
+			placed.Remove(key);
+		}
+		var used = placed.Values.Where(c => c.Column < columns).ToHashSet();
+		int next = row * columns + Math.Clamp(column, 0, columns - 1);
+		foreach (var key in queue)
+		{
+			while (used.Contains((next % columns, next / columns)))
+			{
+				next++;
+			}
+			var cell = (next % columns, next / columns);
+			used.Add(cell);
+			placed[key] = cell;
+		}
+		Model.FreeCells = placed.Select(p => new FreeCell { Key = p.Key, Column = p.Value.Column, Row = p.Value.Row }).ToList();
+		_manager.SaveSoon();
+	}
+
+	/// <summary>
+	/// 打开自由摆放：从现在的样子开始（清掉以前记的格子，按当前排序依次排好），只在图标视图里起作用，不是图标视图时切过去。
+	/// </summary>
+	void SetFreeLayout()
+	{
+		if (Model.View != FenceView.Icons)
+		{
+			Model.View = FenceView.Icons;
+		}
+		Model.FreeLayout = true;
+		Model.FreeCells = [];
+		ApplyViewMode();
+		RefreshItems();
+		_manager.SaveSoon();
+	}
+
+	/// <summary>
+	/// 自由摆放时去掉所有空格：清掉记下的格子，按当前排序重新排紧。
+	/// </summary>
+	void CompactFreeLayout()
+	{
+		Model.FreeCells = [];
+		RefreshItems();
+		_manager.SaveSoon();
 	}
 
 	/// <summary>
@@ -3847,13 +3972,21 @@ internal partial class FenceWindow : Window
 		items.Add(new("刷新\tF5", RefreshByUser));
 		items.Add(separator);
 
-		bool custom = Model.SortBy == SortField.Custom;
+		bool free = Model.FreeLayout;
+		bool custom = Model.SortBy == SortField.Custom || free;
 		var sort = Enum.GetValues<SortField>()
-				.Select(field => new ExtraMenuItem(field.DisplayName(), () => SetSort(field, Model.SortDescending), Checked: Model.SortBy == field, Radio: true))
+				.Select(field => new ExtraMenuItem(field.DisplayName(), () => SetSort(field, Model.SortDescending), Checked: !free && Model.SortBy == field, Radio: true))
 				.ToList();
+		// 自由摆放只在图标视图里起作用，选了它会切到图标视图
+		sort.Add(new("自由摆放（可以留空格）", SetFreeLayout, Checked: free, Radio: true));
 		sort.Add(separator);
 		sort.Add(new("递增", () => SetSort(Model.SortBy, false), Checked: !Model.SortDescending, Radio: true, Enabled: !custom));
 		sort.Add(new("递减", () => SetSort(Model.SortBy, true), Checked: Model.SortDescending, Radio: true, Enabled: !custom));
+		if (free)
+		{
+			sort.Add(separator);
+			sort.Add(new("去掉空格，重新排紧", CompactFreeLayout, Enabled: Model.FreeCells.Count > 0));
+		}
 		items.Add(new("排序方式", Children: sort));
 
 		var view = Enum.GetValues<IconSizeMode>()
@@ -4024,6 +4157,11 @@ internal partial class FenceWindow : Window
 		}
 		Model.SortBy = field;
 		Model.SortDescending = descending;
+		if (Model.FreeLayout)
+		{
+			Model.FreeLayout = false;
+			UpdateItemsPanel();
+		}
 		RefreshItems();
 		UpdateDetailsHeader();
 		_manager.SaveSoon();
@@ -4164,6 +4302,7 @@ internal partial class FenceWindow : Window
 	{
 		_subFolder = folder == null || PathUtil.AreEqual(folder, Model.FolderPath) ? null : folder;
 		ItemsList.UnselectAll();
+		UpdateItemsPanel();
 		UpdateTitle();
 		StartWatcher();
 		RefreshItems();
@@ -4372,13 +4511,9 @@ internal partial class FenceWindow : Window
 		}
 		else if (_subFolder == null)
 		{
-			// 自定义顺序按文件名记录（只记映射的文件夹本身），改名后同步更新，位置不变
-			int index = Model.CustomOrder.FindIndex(n => string.Equals(n, item.FileName, StringComparison.OrdinalIgnoreCase));
-			if (index >= 0)
-			{
-				Model.CustomOrder[index] = Path.GetFileName(newPath);
-				_manager.SaveSoon();
-			}
+			// 自定义顺序和自由摆放的格子按文件名记录（只记映射的文件夹本身），改名后同步更新，位置不变
+			Model.RenameKey(item.FileName, Path.GetFileName(newPath));
+			_manager.SaveSoon();
 		}
 		ScheduleRefresh();
 	}
@@ -4617,6 +4752,7 @@ internal partial class FenceWindow : Window
 		bool fromDesktop = _dropFromDesktop;
 		bool reorder = IsReorderDrag();
 		int insertIndex = _insertIndex;
+		var freeCell = UsesFreeLayout ? _freeDropCell : null;
 		// 从别处拖进来：放在松手的位置（见 InsertsAtDrop）
 		int dropIndex = !reorder && InsertsAtDrop(effect) ? insertIndex : -1;
 		_dropPreview.Drop(e, effect);
@@ -4626,6 +4762,12 @@ internal partial class FenceWindow : Window
 		{
 			// 同一分区内拖动只调整顺序，不动文件；回报 None，拖放源无需做任何事
 			e.Effects = DragDropEffects.None;
+			if (UsesFreeLayout)
+			{
+				MoveToFreeCell(keys.Select(OrderKey).ToList(), freeCell);
+				RefreshItems();
+				return;
+			}
 			ApplyReorder(keys, insertIndex);
 			return;
 		}
@@ -4638,7 +4780,7 @@ internal partial class FenceWindow : Window
 		{
 			// 桌面上的图标拖进桌面分区只改归属，文件不动；先排好位置，图标出现时就在松手处
 			e.Effects = DragDropEffects.None;
-			PlaceDropped(keys, dropIndex);
+			PlaceDropped(keys, dropIndex, freeCell);
 			_manager.AssignToFence(this, keys);
 			return;
 		}
@@ -4647,11 +4789,11 @@ internal partial class FenceWindow : Window
 		// 压缩软件拖出的临时文件会在拖放结束后被删除，必须同步处理；其余情况异步执行，避免拖放源界面卡住
 		if (paths.Any(p => PathUtil.IsUnder(p, Path.GetTempPath())))
 		{
-			PerformDrop(paths, effect, dropIndex);
+			PerformDrop(paths, effect, dropIndex, freeCell);
 		}
 		else
 		{
-			Dispatcher.InvokeAsync(() => PerformDrop(paths, effect, dropIndex));
+			Dispatcher.InvokeAsync(() => PerformDrop(paths, effect, dropIndex, freeCell));
 		}
 	}
 
@@ -4664,6 +4806,7 @@ internal partial class FenceWindow : Window
 		_dropFiles = [];
 		_dropFromDesktop = false;
 		_insertIndex = -1;
+		_freeDropCell = null;
 		InsertMarker.Visibility = Visibility.Collapsed;
 		SetDropHighlight(false);
 		if (notifyHelper)
@@ -4698,14 +4841,19 @@ internal partial class FenceWindow : Window
 	/// 按名称、日期等自动排列的分区不插入、不显示插入标记，拖进来的项目照常按排序排好，不切成自定义排序。
 	/// 进入映射分区的子文件夹后不记顺序，不显示插入标记。
 	/// </summary>
-	bool InsertsAtDrop(DragDropEffects effect) => effect != DragDropEffects.None && _subFolder == null && Model.SortBy == SortField.Custom;
+	bool InsertsAtDrop(DragDropEffects effect) => effect != DragDropEffects.None && _subFolder == null && (Model.SortBy == SortField.Custom || UsesFreeLayout);
 
 	/// <summary>
 	/// 把新放进来的项目（桌面项目的键或文件的完整路径）按插入序号排进自定义顺序（见 ApplyDropOrder）；
-	/// 序号为负时不插入，自定义排序时照旧排在最后。
+	/// 序号为负时不插入，自定义排序时照旧排在最后。自由摆放时放进松手处的格子（freeCell）。
 	/// </summary>
-	void PlaceDropped(IEnumerable<string> keys, int insertIndex)
+	void PlaceDropped(IEnumerable<string> keys, int insertIndex, (int Column, int Row)? freeCell)
 	{
+		if (UsesFreeLayout)
+		{
+			MoveToFreeCell(keys.Select(OrderKey).ToList(), freeCell);
+			return;
+		}
 		if (insertIndex < 0)
 		{
 			return;
@@ -4759,6 +4907,12 @@ internal partial class FenceWindow : Window
 		}
 		var position = e.GetPosition(ContentHost);
 		AutoScroll(position);
+		if (UsesFreeLayout)
+		{
+			TrackFreeCell(position);
+			return;
+		}
+		InsertMarker.Opacity = 1;
 		_insertIndex = GetInsertIndex(position, out var marker);
 		if (marker is Rect rect)
 		{
@@ -4772,6 +4926,31 @@ internal partial class FenceWindow : Window
 		{
 			InsertMarker.Visibility = Visibility.Collapsed;
 		}
+	}
+
+	/// <summary>
+	/// 自由摆放：鼠标下的格子就是松手后放进去的位置，在那里画一个淡淡的格子。
+	/// </summary>
+	void TrackFreeCell(Point position)
+	{
+		_insertIndex = -1;
+		if (FindDescendant<FreeGridPanel>(ItemsList) is not { CellWidth: > 0, CellHeight: > 0 } panel)
+		{
+			_freeDropCell = null;
+			InsertMarker.Visibility = Visibility.Collapsed;
+			return;
+		}
+		var point = ContentHost.TranslatePoint(position, panel);
+		int column = Math.Clamp((int)Math.Floor(point.X / panel.CellWidth), 0, panel.Columns - 1);
+		int row = Math.Max(0, (int)Math.Floor(point.Y / panel.CellHeight));
+		_freeDropCell = (column, row);
+		var corner = panel.TranslatePoint(new Point(column * panel.CellWidth, row * panel.CellHeight), ContentHost);
+		Canvas.SetLeft(InsertMarker, corner.X + 1);
+		Canvas.SetTop(InsertMarker, corner.Y + 1);
+		InsertMarker.Width = Math.Max(0, panel.CellWidth - 2);
+		InsertMarker.Height = Math.Max(0, panel.CellHeight - 2);
+		InsertMarker.Opacity = 0.3;
+		InsertMarker.Visibility = Visibility.Visible;
 	}
 
 	/// <summary>
@@ -4906,7 +5085,7 @@ internal partial class FenceWindow : Window
 		return ItemOps.ChooseDropEffect(e, _manager.PrefersMove(paths, folder));
 	}
 
-	void PerformDrop(string[] paths, DragDropEffects effect, int insertIndex)
+	void PerformDrop(string[] paths, DragDropEffects effect, int insertIndex, (int Column, int Row)? freeCell)
 	{
 		var folder = TargetFolder;
 		if (IsDesktopFence)
@@ -4918,7 +5097,7 @@ internal partial class FenceWindow : Window
 			_manager.AssignToFence(this, expected);
 		}
 		var created = ItemOps.Transfer(_hwnd, paths, folder, effect);
-		PlaceDropped(created, insertIndex);
+		PlaceDropped(created, insertIndex, freeCell);
 		if (ActiveSmart is SmartFilter smart)
 		{
 			ReportFilteredDrops(smart, created, folder);

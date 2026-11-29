@@ -43,6 +43,11 @@
 			<WrapPanel Orientation="Horizontal" />
 		</ItemsPanelTemplate>
 
+		<!-- 自由摆放：图标放在各自的格子里，可以留空（见 FreeGridPanel） -->
+		<ItemsPanelTemplate x:Key="FreePanel">
+			<local:FreeGridPanel />
+		</ItemsPanelTemplate>
+
 		<ItemsPanelTemplate x:Key="ListPanel">
 			<local:ListColumnsPanel />
 		</ItemsPanelTemplate>

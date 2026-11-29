@@ -1406,6 +1406,7 @@ internal sealed class FenceManager
 		{
 			int removed = window.Model.Members.RemoveAll(set.Contains);
 			window.Model.CustomOrder.RemoveAll(set.Contains);
+			window.Model.FreeCells.RemoveAll(c => set.Contains(c.Key));
 			if (removed > 0)
 			{
 				window.RefreshItems();
@@ -1431,11 +1432,7 @@ internal sealed class FenceManager
 				continue;
 			}
 			model.Members[index] = newPath;
-			int order = model.CustomOrder.FindIndex(k => string.Equals(k, oldPath, StringComparison.OrdinalIgnoreCase));
-			if (order >= 0)
-			{
-				model.CustomOrder[order] = newPath;
-			}
+			model.RenameKey(oldPath, newPath);
 			SaveSoon();
 		}
 	}
@@ -1729,11 +1726,7 @@ internal sealed class FenceManager
 					continue;
 				}
 				model.Members[i] = moved;
-				int order = model.CustomOrder.FindIndex(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
-				if (order >= 0)
-				{
-					model.CustomOrder[order] = moved;
-				}
+				model.RenameKey(key, moved);
 				changed = true;
 				Log.Info($"桌面文件夹已迁移，分区成员改为新位置：{key} -> {moved}");
 			}

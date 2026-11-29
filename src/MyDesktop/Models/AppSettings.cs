@@ -668,6 +668,45 @@ public sealed class FenceSettings
 	/// 自定义排序时的顺序：桌面分区记完整解析名，映射分区记文件名；不在列表中的新项目排在最后。
 	/// </summary>
 	public List<string> CustomOrder { get; set; } = [];
+
+	/// <summary>
+	/// 自由摆放（#35，只在图标视图、映射分区的顶层起作用）：图标放在各自的格子里，中间可以留空，见 Views/FreeGridPanel。
+	/// 没记格子的图标按 SortBy 的顺序接在最后面；关掉后回到按 SortBy 排列，FreeCells 留着，下次打开时清空重新开始。
+	/// </summary>
+	public bool FreeLayout { get; set; }
+
+	/// <summary>
+	/// 自由摆放时各图标所在的格子；键和 CustomOrder 一样（桌面分区记完整解析名，映射分区记文件名）。
+	/// </summary>
+	public List<FreeCell> FreeCells { get; set; } = [];
+
+	/// <summary>
+	/// 项目改名或换了位置：自定义顺序和自由摆放的格子跟着换成新的键，图标留在原位置。
+	/// </summary>
+	public void RenameKey(string oldKey, string newKey)
+	{
+		int order = CustomOrder.FindIndex(k => string.Equals(k, oldKey, StringComparison.OrdinalIgnoreCase));
+		if (order >= 0)
+		{
+			CustomOrder[order] = newKey;
+		}
+		foreach (var cell in FreeCells.Where(c => string.Equals(c.Key, oldKey, StringComparison.OrdinalIgnoreCase)))
+		{
+			cell.Key = newKey;
+		}
+	}
+}
+
+/// <summary>
+/// 自由摆放时一个图标所在的格子（从 0 开始的列、行）。
+/// </summary>
+public sealed class FreeCell
+{
+	public string Key { get; set; } = string.Empty;
+
+	public int Column { get; set; }
+
+	public int Row { get; set; }
 }
 
 /// <summary>

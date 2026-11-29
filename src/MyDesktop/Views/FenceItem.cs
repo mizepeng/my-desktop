@@ -57,6 +57,13 @@ public sealed class FenceItem : INotifyPropertyChanged
 	internal string? IconKey { get; private set; }
 
 	/// <summary>
+	/// 自由摆放时记下的格子（见 FreeGridPanel），没记时为 -1；由分区按 FenceSettings.FreeCells 设置。
+	/// </summary>
+	internal int FreeColumn { get; set; } = -1;
+
+	internal int FreeRow { get; set; } = -1;
+
+	/// <summary>
 	/// 已被剪切到剪贴板，与资源管理器一样半透明显示。
 	/// </summary>
 	public bool IsCut
