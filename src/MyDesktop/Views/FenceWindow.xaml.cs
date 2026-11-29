@@ -156,6 +156,8 @@ internal partial class FenceWindow : Window
 	bool _dragInside;
 	int _dragVersion;
 	int _insertIndex = -1;
+	// 映射分区内筛选的输入（已经过 PinyinMatcher.NormalizeQuery），为空时不筛选
+	string _filter = string.Empty;
 	// 自由摆放时拖动经过、松手会放进去的格子
 	(int Column, int Row)? _freeDropCell;
 	readonly DropPreview _dropPreview = new();
@@ -315,7 +317,7 @@ internal partial class FenceWindow : Window
 	/// <summary>
 	/// 自由摆放：只在图标视图、映射分区的顶层（和自定义顺序一样只记映射的文件夹本身）起作用。
 	/// </summary>
-	bool UsesFreeLayout => Model.FreeLayout && Model.View == FenceView.Icons && _subFolder == null;
+	bool UsesFreeLayout => Model.FreeLayout && Model.View == FenceView.Icons && _subFolder == null && _filter.Length == 0;
 
 	IconSizeMode EffectiveIconSize => Model.IconSize ?? Settings.DefaultIconSize;
 
@@ -1727,7 +1729,7 @@ internal partial class FenceWindow : Window
 			return;
 		}
 		// 改名、菜单开着时一直显示；正在拖标签时也不藏
-		peek |= TitleEditor.IsVisible || _menuOpen || _draggedTab != null || MergeHint.IsVisible;
+		peek |= TitleEditor.IsVisible || FilterHost.IsVisible || _menuOpen || _draggedTab != null || MergeHint.IsVisible;
 		if (peek == _titlePeek)
 		{
 			return;
@@ -1782,6 +1784,8 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	void ShowTitleText(bool show)
 	{
+		// 筛选框开着时它占着标题的位置
+		show &= FilterHost.Visibility != Visibility.Visible;
 		bool vertical = _titleEdge is RollEdge.Left or RollEdge.Right;
 		bool tabbed = TabStrip.ItemsSource != null;
 		// 横放的标题栏在子文件夹里时显示逐级能点的路径，代替整行的标题
@@ -2555,6 +2559,7 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	void UpdateBadges()
 	{
+		FilterButton.Visibility = Model.IsPortal ? Visibility.Visible : Visibility.Collapsed;
 		bool portal = Model.IsPortal && TabStrip.ItemsSource == null;
 		PortalIcon.Source = portal ? ShellIconLoader.FolderIcon : null;
 		PortalIcon.Visibility = portal ? Visibility.Visible : Visibility.Collapsed;
@@ -2858,7 +2863,7 @@ internal partial class FenceWindow : Window
 		TitleButtons.BeginAnimation(OpacityProperty, animation);
 	}
 
-	bool IsEditing() => TitleEditor.IsVisible || _items.Any(i => i.IsRenaming);
+	bool IsEditing() => TitleEditor.IsVisible || FilterBox.IsKeyboardFocusWithin || _items.Any(i => i.IsRenaming);
 
 	public void FadeOut()
 	{
@@ -2975,6 +2980,11 @@ internal partial class FenceWindow : Window
 			return;
 		}
 		var fresh = IsDesktopFence ? LoadMembers() : LoadFolder();
+		int loaded = fresh.Count;
+		if (_filter.Length > 0)
+		{
+			fresh.RemoveAll(item => PinyinMatcher.Rank(item.DisplayName, _filter) == null);
+		}
 		Sort(fresh);
 		ApplyFreeCells(fresh);
 		SyncItems(fresh);
@@ -2985,7 +2995,8 @@ internal partial class FenceWindow : Window
 		}
 		ApplyCutState();
 		ApplyHighlights();
-		EmptyHint.Text = IsDesktopFence ? "把桌面图标拖到这里"
+		EmptyHint.Text = loaded > 0 && _filter.Length > 0 ? $"没有名称匹配「{FilterBox.Text.Trim()}」的项目"
+				: IsDesktopFence ? "把桌面图标拖到这里"
 				: !_folderExisted ? $"文件夹不存在\n{CurrentFolder}"
 				: ActiveSmart != null ? "没有符合条件的文件"
 				: "拖放文件到这里";
@@ -3923,6 +3934,116 @@ internal partial class FenceWindow : Window
 
 	void RollButton_Click(object sender, RoutedEventArgs e) => ToggleRollUp();
 
+	void FilterButton_Click(object sender, RoutedEventArgs e)
+	{
+		if (FilterHost.Visibility == Visibility.Visible)
+		{
+			CloseFilter(true);
+		}
+		else
+		{
+			OpenFilter();
+		}
+	}
+
+	/// <summary>
+	/// 映射分区内筛选（参考 Fences 7）：标题换成输入框，边输入边按名称筛选当前显示的文件夹，匹配规则和速览的搜索一样（全拼、首字母混输）。
+	/// </summary>
+	void OpenFilter()
+	{
+		if (!Model.IsPortal)
+		{
+			return;
+		}
+		ActivateForInput();
+		FilterHost.Visibility = Visibility.Visible;
+		FilterPlaceholder.Visibility = FilterBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+		ShowTitleText(false);
+		SetTitlePeek(true);
+		Dispatcher.InvokeAsync(() =>
+		{
+			FilterBox.Focus();
+			FilterBox.SelectAll();
+		}, DispatcherPriority.Input);
+	}
+
+	/// <summary>
+	/// 清空并收起筛选框；refresh 为 false 时不刷新图标（进入子文件夹时由调用方刷新，或者本来就没在筛选）。
+	/// </summary>
+	void CloseFilter(bool refresh)
+	{
+		if (FilterHost.Visibility != Visibility.Visible && _filter.Length == 0)
+		{
+			return;
+		}
+		bool filtered = _filter.Length > 0;
+		_filter = string.Empty;
+		FilterBox.Text = string.Empty;
+		FilterHost.Visibility = Visibility.Collapsed;
+		ShowTitleText(TitleEditor.Visibility != Visibility.Visible);
+		if (filtered)
+		{
+			UpdateItemsPanel();
+		}
+		if (refresh && filtered)
+		{
+			RefreshItems();
+		}
+		SetTitlePeek(IsMouseOver && TitleBar.IsMouseOver);
+	}
+
+	void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
+	{
+		FilterPlaceholder.Visibility = FilterBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+		var filter = PinyinMatcher.NormalizeQuery(FilterBox.Text);
+		if (filter == _filter)
+		{
+			return;
+		}
+		bool panelChanged = (filter.Length == 0) != (_filter.Length == 0);
+		_filter = filter;
+		if (panelChanged)
+		{
+			UpdateItemsPanel();
+		}
+		RefreshItems();
+		_scroller?.ScrollToTop();
+	}
+
+	/// <summary>
+	/// Esc 清空并收起，回车打开第一个匹配的项目，下方向键转到图标上用方向键挑。
+	/// </summary>
+	void FilterBox_PreviewKeyDown(object sender, KeyEventArgs e)
+	{
+		switch (e.Key)
+		{
+			case Key.Escape:
+				CloseFilter(true);
+				e.Handled = true;
+				break;
+			case Key.Enter when _items.Count > 0:
+				OpenItems([ItemsList.SelectedItem as FenceItem ?? _items[0]]);
+				e.Handled = true;
+				break;
+			case Key.Down when _items.Count > 0:
+				ItemsList.SelectedItem ??= _items[0];
+				FocusItem((FenceItem)ItemsList.SelectedItem);
+				e.Handled = true;
+				break;
+		}
+	}
+
+	/// <summary>
+	/// 没输入东西就离开了筛选框：收起；输入了的留着，继续按它筛选，点放大镜或按 Esc 再收起。
+	/// </summary>
+	void FilterBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+	{
+		if (FilterBox.Text.Length == 0)
+		{
+			CloseFilter(false);
+		}
+	}
+
 	void MenuButton_Click(object sender, RoutedEventArgs e)
 	{
 		var corner = MenuButton.PointToScreen(new Point(0, MenuButton.ActualHeight));
@@ -4429,6 +4550,7 @@ internal partial class FenceWindow : Window
 	void NavigateTo(string? folder)
 	{
 		_subFolder = folder == null || PathUtil.AreEqual(folder, Model.FolderPath) ? null : folder;
+		CloseFilter(false);
 		ItemsList.UnselectAll();
 		UpdateItemsPanel();
 		UpdateTitle();
@@ -4707,6 +4829,9 @@ internal partial class FenceWindow : Window
 			case Key.Escape:
 				// 和桌面上一样，按 Esc 取消选中
 				ItemsList.UnselectAll();
+				break;
+			case Key.F when ctrl && Model.IsPortal:
+				OpenFilter();
 				break;
 			case Key.A when ctrl:
 				// 全选只选这个分区里的，别处的选择取消，免得接着删除时连带别处的图标

@@ -489,7 +489,25 @@
 								Style="{StaticResource RenameBoxStyle}"
 								KeyDown="TitleEditor_KeyDown"
 								LostKeyboardFocus="TitleEditor_LostKeyboardFocus" />
+						<!-- 映射分区内筛选：按名称实时筛选（支持拼音、首字母），点放大镜或按 Ctrl+F 出现，Esc 清空并收起 -->
+						<Grid x:Name="FilterHost" Grid.Column="1" Margin="0,0,4,0" VerticalAlignment="Center" Visibility="Collapsed">
+							<TextBox x:Name="FilterBox"
+									FontSize="{DynamicResource TitleFontSize}"
+									Style="{StaticResource RenameBoxStyle}"
+									TextChanged="FilterBox_TextChanged"
+									PreviewKeyDown="FilterBox_PreviewKeyDown"
+									LostKeyboardFocus="FilterBox_LostKeyboardFocus" />
+							<TextBlock x:Name="FilterPlaceholder"
+									Margin="6,0,0,0"
+									VerticalAlignment="Center"
+									IsHitTestVisible="False"
+									Opacity="0.5"
+									FontSize="{DynamicResource TitleFontSize}"
+									Foreground="{DynamicResource FenceForeground}"
+									Text="筛选（支持拼音、首字母）" />
+						</Grid>
 						<StackPanel x:Name="TitleButtons" Grid.Column="2" Orientation="Horizontal" Opacity="0">
+							<Button x:Name="FilterButton" Style="{StaticResource FenceTitleButton}" Content="&#xE721;" ToolTip="筛选（Ctrl+F）" Visibility="Collapsed" Click="FilterButton_Click" />
 							<Button x:Name="RollButton" Style="{StaticResource FenceTitleButton}" Content="&#xE70E;" ToolTip="卷起" Click="RollButton_Click" />
 							<Button x:Name="MenuButton" Style="{StaticResource FenceTitleButton}" Content="&#xE712;" ToolTip="分区菜单" Click="MenuButton_Click" />
 						</StackPanel>
