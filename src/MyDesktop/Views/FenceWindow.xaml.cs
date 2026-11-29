@@ -219,7 +219,7 @@ internal partial class FenceWindow : Window
 				ShowTitleButtons(false);
 			}
 		};
-		_relockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+		_relockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
 		_relockTimer.Tick += RelockTimer_Tick;
 		ApplyPasswordLock();
 		_tabHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };

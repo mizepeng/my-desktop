@@ -387,7 +387,7 @@ public sealed class AppSettings
 	/// <summary>
 	/// 解锁后鼠标离开分区多少秒重新锁上；0 表示离开就锁。卷起时总是立即锁上。
 	/// </summary>
-	public double FenceRelockSeconds { get; set; } = 1;
+	public double FenceRelockSeconds { get; set; } = 3;
 
 	/// <summary>
 	/// 已经给升级上来的配置补过快捷方式分类规则（见 FenceManager.MigrateCategoryRules）；只补一次，之后用户删掉也不再加回来。
