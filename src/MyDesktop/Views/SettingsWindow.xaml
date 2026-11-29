@@ -120,6 +120,59 @@
 						</DockPanel>
 					</Border>
 
+					<TextBlock Style="{StaticResource SectionTitle}" Text="文件预览" />
+					<Border Style="{StaticResource Card}">
+						<StackPanel>
+							<DockPanel>
+								<Button VerticalAlignment="Center" Content="重新检测" DockPanel.Dock="Right" Click="RefreshPreviewTools_Click" />
+								<StackPanel Margin="0,0,12,0">
+									<TextBlock Text="空格预览文件" />
+									<TextBlock Style="{StaticResource Hint}" Text="选中分区或桌面里的图标后按空格键，调用第三方预览工具查看内容（装了多个时同时只能启用一个，不影响第三方软件自己的快捷键）" />
+								</StackPanel>
+							</DockPanel>
+							<StackPanel Margin="0,12,0,0">
+								<RadioButton x:Name="PreviewNoneRadio" Margin="0,0,0,6" GroupName="PreviewTool" Content="关闭" Click="PreviewTool_Click" />
+								<RadioButton x:Name="PreviewAutoRadio" Margin="0,0,0,6" GroupName="PreviewTool" Click="PreviewTool_Click">
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="自动选择" />
+										<TextBlock x:Name="PreviewAutoStatus" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12" Opacity="0.65" />
+									</StackPanel>
+								</RadioButton>
+								<RadioButton x:Name="PreviewQuickLookRadio" Margin="0,0,0,6" GroupName="PreviewTool" Click="PreviewTool_Click">
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="QuickLook" />
+										<TextBlock x:Name="PreviewQuickLookStatus" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12" Opacity="0.65" />
+									</StackPanel>
+								</RadioButton>
+								<RadioButton x:Name="PreviewPeekRadio" Margin="0,0,0,6" GroupName="PreviewTool" Click="PreviewTool_Click">
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="PowerToys Peek" />
+										<TextBlock x:Name="PreviewPeekStatus" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12" Opacity="0.65" />
+									</StackPanel>
+								</RadioButton>
+								<RadioButton x:Name="PreviewSeerRadio" Margin="0,0,0,6" GroupName="PreviewTool" Click="PreviewTool_Click">
+									<StackPanel Orientation="Horizontal">
+										<TextBlock Text="Seer" />
+										<TextBlock x:Name="PreviewSeerStatus" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12" Opacity="0.65" />
+									</StackPanel>
+								</RadioButton>
+								<RadioButton x:Name="PreviewCustomRadio" GroupName="PreviewTool" Content="自定义程序" Click="PreviewTool_Click" />
+							</StackPanel>
+							<StackPanel x:Name="PreviewCustomPanel" Margin="24,10,0,0" Visibility="Collapsed">
+								<DockPanel>
+									<Button Margin="8,0,0,0" Content="浏览…" DockPanel.Dock="Right" Click="BrowseCustomPreview_Click" />
+									<TextBox x:Name="CustomPreviewPathBox"
+											VerticalContentAlignment="Center"
+											LostFocus="CustomPreview_LostFocus" />
+								</DockPanel>
+								<TextBlock Style="{StaticResource Hint}" Margin="0,6,0,4" Text="命令行参数（{path} 会替换为选中文件的路径，默认 &quot;{path}&quot;）" />
+								<TextBox x:Name="CustomPreviewArgsBox"
+										VerticalContentAlignment="Center"
+										LostFocus="CustomPreview_LostFocus" />
+							</StackPanel>
+						</StackPanel>
+					</Border>
+
 					<TextBlock Style="{StaticResource SectionTitle}" Text="性能" />
 					<Border Style="{StaticResource Card}">
 						<CheckBox x:Name="HardwareAccelerationBox" Click="Setting_Changed">

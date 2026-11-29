@@ -30,6 +30,19 @@ public enum OverlayMode
 	Custom,
 }
 
+/// <summary>
+/// 选中图标后按空格键调用的第三方预览工具（同时只能启用一个）。
+/// </summary>
+public enum PreviewProvider
+{
+	None = 0,
+	Auto = 1,
+	QuickLook = 2,
+	PowerToysPeek = 3,
+	Seer = 4,
+	Custom = 5,
+}
+
 public enum IconSizeMode
 {
 	Small,
@@ -388,6 +401,21 @@ public sealed class AppSettings
 	/// 解锁后鼠标离开分区多少秒重新锁上；0 表示离开就锁。卷起时总是立即锁上。
 	/// </summary>
 	public double FenceRelockSeconds { get; set; } = 3;
+
+	/// <summary>
+	/// 空格预览文件使用的第三方工具；默认自动选择本机检测到的已安装工具（同时只能启用一个）。
+	/// </summary>
+	public PreviewProvider PreviewTool { get; set; } = PreviewProvider.Auto;
+
+	/// <summary>
+	/// 自定义预览工具的可执行文件路径（PreviewTool 为 Custom 时使用）。
+	/// </summary>
+	public string? CustomPreviewPath { get; set; }
+
+	/// <summary>
+	/// 自定义预览工具的参数模板，{path} 会替换为选中文件的路径。
+	/// </summary>
+	public string CustomPreviewArgs { get; set; } = "\"{path}\"";
 
 	/// <summary>
 	/// 已经给升级上来的配置补过快捷方式分类规则（见 FenceManager.MigrateCategoryRules）；只补一次，之后用户删掉也不再加回来。

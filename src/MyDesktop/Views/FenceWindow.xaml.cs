@@ -5206,6 +5206,12 @@ internal partial class FenceWindow : Window
 			case Key.Enter:
 				OpenSelected();
 				break;
+			case Key.Space when !ctrl && !shift && (modifiers & ModifierKeys.Alt) == 0:
+				if (!FilePreview.Preview(Settings, _manager.AllSelectedItems()))
+				{
+					return;
+				}
+				break;
 			case Key.Back when _subFolder != null:
 			case Key.Left when (modifiers & ModifierKeys.Alt) != 0 && _subFolder != null:
 				NavigateUp();

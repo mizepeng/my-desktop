@@ -29,6 +29,7 @@ internal enum DesktopKey
 	Down,
 	Home,
 	End,
+	Preview,
 }
 
 /// <summary>
@@ -88,6 +89,7 @@ internal sealed class DesktopMouseWatcher : IDisposable
 	volatile bool _createEnabled;
 	volatile bool _takeoverEnabled;
 	volatile bool _menuOpen;
+	volatile bool _previewEnabled;
 
 	// 以下状态只在钩子线程上读写
 	uint _lastTime;
@@ -171,6 +173,15 @@ internal sealed class DesktopMouseWatcher : IDisposable
 	{
 		get => _doubleClickEnabled;
 		set => _doubleClickEnabled = value;
+	}
+
+	/// <summary>
+	/// 启用了空格键调用第三方文件预览工具（#32）。
+	/// </summary>
+	public bool PreviewEnabled
+	{
+		get => _previewEnabled;
+		set => _previewEnabled = value;
 	}
 
 	/// <summary>
@@ -323,13 +334,14 @@ internal sealed class DesktopMouseWatcher : IDisposable
 		return CallNextHookEx(_keyboardHook, code, wParam, lParam);
 	}
 
-	static DesktopKey? MapKey(uint vk)
+	DesktopKey? MapKey(uint vk)
 	{
 		bool ctrl = IsPressed(VK_CONTROL);
 		bool shift = IsPressed(VK_SHIFT);
 		bool alt = IsPressed(VK_MENU);
 		return (int)vk switch
 		{
+			VK_SPACE when _previewEnabled && !ctrl && !shift && !alt => DesktopKey.Preview,
 			VK_DELETE => shift ? DesktopKey.DeletePermanently : DesktopKey.Delete,
 			VK_RETURN when alt => DesktopKey.Properties,
 			VK_RETURN => DesktopKey.Open,

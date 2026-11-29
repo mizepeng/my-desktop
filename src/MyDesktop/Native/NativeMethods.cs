@@ -114,6 +114,7 @@ internal static class NativeMethods
 	public const int VK_DOWN = 0x28;
 	public const int VK_DELETE = 0x2E;
 	public const int VK_ESCAPE = 0x1B;
+	public const int VK_SPACE = 0x20;
 	public const int VK_NUMPAD0 = 0x60;
 	public const int VK_NUMPAD9 = 0x69;
 	public const int VK_LWIN = 0x5B;

@@ -83,6 +83,7 @@ internal partial class SettingsWindow : Window
 		LoadValues();
 		BlockComboBoxWheel();
 		_restartReasons = manager.RestartReasons();
+		Loaded += (_, _) => _ = RefreshPreviewToolsAsync();
 	}
 
 	/// <summary>
@@ -188,7 +189,105 @@ internal partial class SettingsWindow : Window
 		// 快捷键被其他程序占用时，打开设置就能看到提示
 		ApplyHotkey();
 		ApplyPrivacyHotkey();
+		LoadPreviewSettings(refresh: false);
 		_loading = false;
+	}
+
+	async Task RefreshPreviewToolsAsync()
+	{
+		var detected = await Task.Run(() => FilePreview.DetectAll(refresh: true));
+		ApplyPreviewToolStates(detected);
+		_manager.ApplyMouseHookSettings();
+	}
+
+	void LoadPreviewSettings(bool refresh)
+	{
+		var detected = FilePreview.DetectAll(refresh);
+		ApplyPreviewToolStates(detected);
+		bool prevLoading = _loading;
+		_loading = true;
+		PreviewNoneRadio.IsChecked = Settings.PreviewTool == PreviewProvider.None;
+		PreviewAutoRadio.IsChecked = Settings.PreviewTool == PreviewProvider.Auto;
+		PreviewQuickLookRadio.IsChecked = Settings.PreviewTool == PreviewProvider.QuickLook;
+		PreviewPeekRadio.IsChecked = Settings.PreviewTool == PreviewProvider.PowerToysPeek;
+		PreviewSeerRadio.IsChecked = Settings.PreviewTool == PreviewProvider.Seer;
+		PreviewCustomRadio.IsChecked = Settings.PreviewTool == PreviewProvider.Custom;
+		CustomPreviewPathBox.Text = Settings.CustomPreviewPath ?? string.Empty;
+		CustomPreviewArgsBox.Text = Settings.CustomPreviewArgs;
+		PreviewCustomPanel.Visibility = Settings.PreviewTool == PreviewProvider.Custom ? Visibility.Visible : Visibility.Collapsed;
+		_loading = prevLoading;
+	}
+
+	void ApplyPreviewToolStates(IReadOnlyList<DetectedPreviewTool> detected)
+	{
+		var auto = FilePreview.ResolveAuto(detected);
+		PreviewAutoStatus.Text = auto != null ? $"当前：{auto.Name}（{auto.StatusText}）" : "未检测到已安装的预览工具";
+		ApplyToolRadioState(PreviewQuickLookRadio, PreviewQuickLookStatus, detected.First(t => t.Provider == PreviewProvider.QuickLook), PreviewProvider.QuickLook);
+		ApplyToolRadioState(PreviewPeekRadio, PreviewPeekStatus, detected.First(t => t.Provider == PreviewProvider.PowerToysPeek), PreviewProvider.PowerToysPeek);
+		ApplyToolRadioState(PreviewSeerRadio, PreviewSeerStatus, detected.First(t => t.Provider == PreviewProvider.Seer), PreviewProvider.Seer);
+	}
+
+	void ApplyToolRadioState(RadioButton radio, TextBlock status, DetectedPreviewTool tool, PreviewProvider provider)
+	{
+		status.Text = tool.StatusText;
+		bool enabled = tool.Installed || Settings.PreviewTool == provider;
+		radio.IsEnabled = enabled;
+		radio.Opacity = enabled ? 1 : 0.5;
+	}
+
+	void PreviewTool_Click(object sender, RoutedEventArgs e)
+	{
+		if (_loading)
+		{
+			return;
+		}
+		Settings.PreviewTool = sender switch
+		{
+			_ when ReferenceEquals(sender, PreviewNoneRadio) => PreviewProvider.None,
+			_ when ReferenceEquals(sender, PreviewAutoRadio) => PreviewProvider.Auto,
+			_ when ReferenceEquals(sender, PreviewQuickLookRadio) => PreviewProvider.QuickLook,
+			_ when ReferenceEquals(sender, PreviewPeekRadio) => PreviewProvider.PowerToysPeek,
+			_ when ReferenceEquals(sender, PreviewSeerRadio) => PreviewProvider.Seer,
+			_ when ReferenceEquals(sender, PreviewCustomRadio) => PreviewProvider.Custom,
+			_ => Settings.PreviewTool,
+		};
+		PreviewCustomPanel.Visibility = Settings.PreviewTool == PreviewProvider.Custom ? Visibility.Visible : Visibility.Collapsed;
+		_manager.ApplyMouseHookSettings();
+		_manager.SaveSoon();
+	}
+
+	async void RefreshPreviewTools_Click(object sender, RoutedEventArgs e)
+	{
+		await RefreshPreviewToolsAsync();
+	}
+
+	void BrowseCustomPreview_Click(object sender, RoutedEventArgs e)
+	{
+		var dialog = new OpenFileDialog
+		{
+			Title = "选择预览程序",
+			Filter = "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+		};
+		if (dialog.ShowDialog(this) != true)
+		{
+			return;
+		}
+		CustomPreviewPathBox.Text = dialog.FileName;
+		Settings.CustomPreviewPath = dialog.FileName;
+		_manager.ApplyMouseHookSettings();
+		_manager.SaveSoon();
+	}
+
+	void CustomPreview_LostFocus(object sender, RoutedEventArgs e)
+	{
+		if (_loading)
+		{
+			return;
+		}
+		Settings.CustomPreviewPath = string.IsNullOrWhiteSpace(CustomPreviewPathBox.Text) ? null : CustomPreviewPathBox.Text.Trim();
+		Settings.CustomPreviewArgs = string.IsNullOrWhiteSpace(CustomPreviewArgsBox.Text) ? "\"{path}\"" : CustomPreviewArgsBox.Text;
+		_manager.ApplyMouseHookSettings();
+		_manager.SaveSoon();
 	}
 
 	protected override void OnSourceInitialized(EventArgs e)
@@ -1153,6 +1252,10 @@ internal partial class SettingsWindow : Window
 			case "常规":
 				_manager.SetAutoStart(true);
 				Settings.PeekHotkey = defaults.PeekHotkey;
+				Settings.PreviewTool = defaults.PreviewTool;
+				Settings.CustomPreviewPath = defaults.CustomPreviewPath;
+				Settings.CustomPreviewArgs = defaults.CustomPreviewArgs;
+				_manager.ApplyMouseHookSettings();
 				if (Settings.HardwareAcceleration != defaults.HardwareAcceleration)
 				{
 					Settings.HardwareAcceleration = defaults.HardwareAcceleration;

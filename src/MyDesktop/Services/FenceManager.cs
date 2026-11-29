@@ -2100,7 +2100,20 @@ internal sealed class FenceManager
 		_mouse.DoubleClickEnabled = Settings.DoubleClickToHide;
 		_mouse.CreateEnabled = Settings.DrawToCreate;
 		_mouse.TakeoverEnabled = takeover;
+		_mouse.PreviewEnabled = FilePreview.IsEnabled(Settings);
 		_mouse.Start();
+		_ = Task.Run(() =>
+		{
+			FilePreview.DetectAll();
+			bool enabled = FilePreview.IsEnabled(Settings);
+			_dispatcher.BeginInvoke(() =>
+			{
+				if (_mouse != null)
+				{
+					_mouse.PreviewEnabled = enabled;
+				}
+			});
+		});
 	}
 
 	/// <summary>

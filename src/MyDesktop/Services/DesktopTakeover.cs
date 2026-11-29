@@ -63,6 +63,8 @@ internal sealed class DesktopTakeover : IDisposable
 
 	readonly FenceManager _manager;
 	readonly Dispatcher _dispatcher;
+
+	public bool PreviewEnabled => FilePreview.IsEnabled(_manager.Settings);
 	readonly List<DesktopLayerWindow> _layers = [];
 	readonly DispatcherTimer _layoutTimer;
 	readonly WinEventProc _objectCallback;
@@ -1395,10 +1397,11 @@ internal sealed class DesktopTakeover : IDisposable
 			DesktopKey.Redo => () => DesktopHost.PostViewCommand(DesktopHost.ViewCommand.Redo),
 			DesktopKey.ContextMenu => () => ShowMenuForSelection(owner, selected),
 			DesktopKey.Properties => () => ShowPropertiesForSelection(owner),
+			DesktopKey.Preview => () => FilePreview.Preview(_manager.Settings, all),
 			DesktopKey.Left or DesktopKey.Up or DesktopKey.Right or DesktopKey.Down or DesktopKey.Home or DesktopKey.End => () => Navigate(key, shift),
 		};
 		action();
-		if (key is not (DesktopKey.Left or DesktopKey.Up or DesktopKey.Right or DesktopKey.Down or DesktopKey.Home or DesktopKey.End))
+		if (key is not (DesktopKey.Left or DesktopKey.Up or DesktopKey.Right or DesktopKey.Down or DesktopKey.Home or DesktopKey.End or DesktopKey.Preview))
 		{
 			Items.RefreshSoon();
 		}
