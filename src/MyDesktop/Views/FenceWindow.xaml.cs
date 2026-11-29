@@ -105,6 +105,10 @@ internal partial class FenceWindow : Window
 	int _slideVersion;
 	// 拖动分区时鼠标所在的、松手就合并进去的分区标题栏
 	FenceWindow? _mergeTarget;
+	// 框选了多个分区后拖动其中一个：一起移动的其他分区和它们拖动前的位置
+	List<(FenceWindow Window, RECT Start)> _companions = [];
+	// 被框选中（边框标成蓝色）
+	bool _fenceSelected;
 
 	// 标签页：按住 Shift 拖动的标签、是否已拖出标题栏（松手就拆开）及拆开后位置的预览框
 	FenceTab? _draggedTab;
@@ -495,6 +499,7 @@ internal partial class FenceWindow : Window
 				_dragCursorStart = NativeMethods.GetCursorPos();
 				_dragRectStart = GetBounds();
 				_dragLastRect = null;
+				_companions = _manager.MoveCompanions(this).Select(w => (w, w.GetBounds())).ToList();
 				_dragFinished = false;
 				_inSizeMove = true;
 				_heightResized = false;
@@ -523,14 +528,16 @@ internal partial class FenceWindow : Window
 			case WM_MOVING:
 			{
 				HideBlurWhileMoving();
-				// 鼠标停在别的分区标题栏上时，松手就合并成标签页
-				SetMergeTarget(_manager.MergeTargetAt(this, NativeMethods.GetCursorPos()));
+				// 鼠标停在别的分区标题栏上时，松手就合并成标签页；几个分区一起移动时不合并
+				SetMergeTarget(_companions.Count == 0 ? _manager.MergeTargetAt(this, NativeMethods.GetCursorPos()) : null);
 				if (Settings.SnapToEdges)
 				{
 					SnapMoving(lParam);
+					MoveCompanionsWith(lParam);
 					handled = true;
 					return new IntPtr(1);
 				}
+				MoveCompanionsWith(lParam);
 				break;
 			}
 			case WM_SIZING:
@@ -631,7 +638,8 @@ internal partial class FenceWindow : Window
 		int near = (int)(SnapDistanceDip * ScaleFactor);
 		foreach (var other in _manager.Windows)
 		{
-			if (other == this || !other.IsVisible)
+			// 一起移动的分区不当作吸附对象，免得跟着自己的同伴抖动
+			if (other == this || !other.IsVisible || _companions.Any(c => c.Window == other))
 			{
 				continue;
 			}
@@ -926,6 +934,69 @@ internal partial class FenceWindow : Window
 		Marshal.StructureToPtr(pos, lParam, false);
 	}
 
+	/// <summary>
+	/// 几个分区一起移动：其余分区跟着拖动的分区挪同样的距离（按拖动前的位置算，不累积误差）。
+	/// </summary>
+	void MoveCompanionsWith(IntPtr lParam)
+	{
+		if (_companions.Count == 0)
+		{
+			return;
+		}
+		var rect = Marshal.PtrToStructure<RECT>(lParam);
+		int dx = rect.Left - _dragRectStart.Left;
+		int dy = rect.Top - _dragRectStart.Top;
+		foreach (var (window, start) in _companions)
+		{
+			window.MoveAlong(start.Left + dx, start.Top + dy);
+		}
+	}
+
+	/// <summary>
+	/// 跟着别的分区一起移动到 (left, top)：移动期间毛玻璃先淡出，和自己被拖动时一样。
+	/// </summary>
+	public void MoveAlong(int left, int top)
+	{
+		HideBlurWhileMoving();
+		SetWindowPos(_hwnd, IntPtr.Zero, left, top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+	}
+
+	/// <summary>
+	/// 一起移动结束：记下新位置；按 Esc 取消时（拖动的分区回到了原处）跟着回去。
+	/// </summary>
+	void FinishCompanions()
+	{
+		var companions = _companions;
+		_companions = [];
+		bool cancelled = GetBounds().Equals(_dragRectStart);
+		foreach (var (window, start) in companions)
+		{
+			if (cancelled)
+			{
+				window.MoveAlong(start.Left, start.Top);
+			}
+			window.EndMoveAlong(!cancelled);
+		}
+	}
+
+	public void EndMoveAlong(bool save)
+	{
+		if (save)
+		{
+			SaveBounds();
+		}
+		ShowBlurAfterMoving();
+	}
+
+	/// <summary>
+	/// 被框选中或取消：边框标成蓝色。
+	/// </summary>
+	public void SetFenceSelected(bool selected)
+	{
+		_fenceSelected = selected;
+		SetDropHighlight(false);
+	}
+
 	async void FinishMoveSize()
 	{
 		// 系统若在 WM_EXITSIZEMOVE 之前就做了最终定位，这里补一次校正（取消拖动、回到起点的情况除外）
@@ -944,10 +1015,20 @@ internal partial class FenceWindow : Window
 		_dragFinished = false;
 		var mergeTarget = _mergeTarget;
 		SetMergeTarget(null);
+		bool together = _companions.Count > 0;
+		if (together)
+		{
+			FinishCompanions();
+		}
 		// 松手时鼠标在别的分区标题栏上：合并成标签页（按 Esc 取消、回到原处时不合并）
 		if (mergeTarget != null && !GetBounds().Equals(_dragRectStart))
 		{
 			await _manager.MergeAsync(this, mergeTarget);
+		}
+		else if (together)
+		{
+			// 几个分区一起移动时保持相对位置，不单独收进屏幕、避开别的分区
+			SaveBounds();
 		}
 		else if (!await SaveAndAvoidOverlap())
 		{
@@ -1959,7 +2040,7 @@ internal partial class FenceWindow : Window
 		// 设成透明的话相邻分区之间会露出一道缝；卷起后那一条的厚度等按边框计算的尺寸也都不用改。拖放时的高亮边框照常显示
 		_frameBorder = !(Model.Border ?? Settings.DefaultBorder) ? Frame.Background
 				: Frozen(light ? Color.FromArgb(0x30, 0, 0, 0) : Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
-		Frame.BorderBrush = _frameBorder;
+		SetDropHighlight(false);
 		Frame.CornerRadius = new CornerRadius(Radius);
 		UpdateBlur();
 		// 标题栏的灰底随背景不透明度一起变淡：45% 及以上和原来一样，低于 45% 按比例减，调到 0% 时几乎看不见，
@@ -2486,9 +2567,12 @@ internal partial class FenceWindow : Window
 
 	public void ApplyLockState() => UpdateTitle();
 
+	/// <summary>
+	/// 拖放经过时边框高亮；被框选中时一直标成蓝色。
+	/// </summary>
 	void SetDropHighlight(bool on)
 	{
-		Frame.BorderBrush = on ? Frozen(Color.FromArgb(0xE6, 0x60, 0xA5, 0xFA)) : _frameBorder;
+		Frame.BorderBrush = on ? Frozen(Color.FromArgb(0xE6, 0x60, 0xA5, 0xFA)) : _fenceSelected ? Frozen(Color.FromArgb(0xCC, 0x60, 0xA5, 0xFA)) : _frameBorder;
 	}
 
 	protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -3670,6 +3754,11 @@ internal partial class FenceWindow : Window
 			return;
 		}
 		CommitAllRenames();
+		// 拖动没被框选中的分区时取消框选
+		if (!_manager.IsFenceSelected(this))
+		{
+			_manager.ClearFenceSelection();
+		}
 		if (e.ClickCount == 2)
 		{
 			// 刚点路径里的某一级跳过去，紧接着的这一下不当成双击卷起

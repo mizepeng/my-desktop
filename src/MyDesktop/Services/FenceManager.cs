@@ -1445,6 +1445,7 @@ internal sealed class FenceManager
 	/// <param name="fence">正在操作的分区；为 null 表示正在操作桌面上的图标。</param>
 	public void OnSelectionScopeActivated(FenceWindow? fence)
 	{
+		ClearFenceSelection();
 		foreach (var window in _windows.Where(w => w != fence))
 		{
 			window.ClearSelection();
@@ -1453,6 +1454,64 @@ internal sealed class FenceManager
 		{
 			_takeover?.ClearSelection();
 		}
+	}
+
+	// 在桌面空白处框选选中的分区（参考 Fences 7）：拖动其中一个的标题栏时一起移动
+	readonly HashSet<FenceWindow> _selectedFences = [];
+
+	public bool IsFenceSelected(FenceWindow window) => _selectedFences.Contains(window);
+
+	/// <summary>
+	/// 选中这些分区（边框标成蓝色），之前选中的取消。
+	/// </summary>
+	void SelectFences(IEnumerable<FenceWindow> windows)
+	{
+		ClearFenceSelection();
+		foreach (var window in windows)
+		{
+			_selectedFences.Add(window);
+			window.SetFenceSelected(true);
+		}
+	}
+
+	/// <summary>
+	/// 取消框选的分区：点桌面空白处、点分区里的图标、拖动没选中的分区时。
+	/// </summary>
+	public void ClearFenceSelection()
+	{
+		foreach (var window in _selectedFences)
+		{
+			window.SetFenceSelected(false);
+		}
+		_selectedFences.Clear();
+	}
+
+	/// <summary>
+	/// 拖动 leader 时要跟着一起移动的分区：leader 是框选的分区之一时，其余显示着、没锁定的选中分区；否则为空。
+	/// </summary>
+	public List<FenceWindow> MoveCompanions(FenceWindow leader)
+	{
+		if (!_selectedFences.Contains(leader))
+		{
+			return [];
+		}
+		return _selectedFences.Where(w => w != leader && _windows.Contains(w) && w.IsVisible && !w.Model.Locked).ToList();
+	}
+
+	/// <summary>
+	/// 框选完：选框完全框住的分区（卷起的按收起的那一条算）被选中，之后拖动其中一个就一起移动。返回是否选中了分区。
+	/// </summary>
+	bool SelectFencesIn(RECT band)
+	{
+		var inside = _windows.Where(w => w.IsVisible && !IsHiddenTab(w) && w.GetLayoutBounds() is var r
+				&& r.Left >= band.Left && r.Top >= band.Top && r.Right <= band.Right && r.Bottom <= band.Bottom).ToList();
+		if (inside.Count == 0)
+		{
+			return false;
+		}
+		SelectFences(inside);
+		Log.Info($"框选了 {inside.Count} 个分区");
+		return true;
 	}
 
 	/// <summary>
@@ -2058,11 +2117,16 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
-	/// 在桌面空白处框选完：开着「框选后新建分区」时在选框右下角旁弹出创建分区、创建映射分区的菜单（照 Fences），点了才创建；菜单开着时选框留在原处。
+	/// 在桌面空白处框选完：完全框住了分区时选中它们（见 SelectFencesIn）；否则开着「框选后新建分区」时在选框右下角旁弹出创建分区、创建映射分区的菜单（照 Fences），点了才创建；菜单开着时选框留在原处。
 	/// 框住了散放图标时，多半只是想选中它们，按着 Alt 松开才弹菜单，创建的桌面分区直接收进这些图标；映射分区显示的是别的文件夹，不收。
 	/// </summary>
 	void OnBandFinished(RECT band, bool alt)
 	{
+		// 框住了整个分区：选中这些分区，拖动其中一个时一起移动；这时不弹新建分区的菜单（新分区会压在它们上面）
+		if (!alt && SelectFencesIn(band))
+		{
+			return;
+		}
 		if (!Settings.DrawToCreate)
 		{
 			return;
