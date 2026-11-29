@@ -5,9 +5,7 @@ using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 using MyDesktop.Models;
-using MyDesktop.Native;
 using MyDesktop.Views;
-using static MyDesktop.Native.NativeMethods;
 
 namespace MyDesktop.Core;
 
@@ -21,54 +19,87 @@ internal static class FilePreview
 {
 	static readonly UTF8Encoding Utf8NoBom = new(false);
 	static readonly object DetectGate = new();
-	static readonly object PeekGate = new();
-	static IReadOnlyList<DetectedPreviewTool>? _cached;
-	static string? _lastPeekKey;
+	static volatile InstallPaths? _installed;
+	// 只有键盘钩子线程会访问；慢磁盘上的一次检测尚未完成时，连续空格共用它。
+	static (PreviewProvider Provider, string? CustomPath, Task<bool> Check)? _pendingHookCheck;
 
-	public static IReadOnlyList<DetectedPreviewTool> DetectAll(bool refresh = false)
+	sealed record InstallPaths(string? QuickLook, string? Peek, string? Seer);
+
+	static InstallPaths RefreshInstallPaths()
 	{
 		lock (DetectGate)
 		{
-			if (!refresh && _cached != null)
-			{
-				return _cached;
-			}
+			return _installed = new(FindQuickLook(), FindPowerToysPeek(), FindSeer());
 		}
-		var result = new DetectedPreviewTool[]
-		{
-			DetectQuickLook(),
-			DetectPowerToysPeek(),
-			DetectSeer(),
-		};
-		lock (DetectGate)
-		{
-			_cached = result;
-		}
-		return result;
+	}
+
+	public static IReadOnlyList<DetectedPreviewTool> DetectAll(bool refresh = false)
+	{
+		var installed = refresh ? RefreshInstallPaths() : _installed ?? RefreshInstallPaths();
+		return DetectAll(installed);
+	}
+
+	static DetectedPreviewTool[] DetectAll(InstallPaths? installed)
+	{
+		var quickLook = DetectQuickLook(installed?.QuickLook);
+		var peek = installed?.Peek;
+		bool hasPeek = File.Exists(peek);
+		return [quickLook, new(PreviewProvider.PowerToysPeek, "PowerToys Peek", hasPeek, false, peek, hasPeek ? "已安装" : "未检测到"), DetectSeer(installed?.Seer)];
 	}
 
 	public static DetectedPreviewTool? ResolveAuto(IReadOnlyList<DetectedPreviewTool> detected)
 	{
 		// 优先正在运行的常驻工具，其次按常见安装顺序挑选已安装的
 		return detected.FirstOrDefault(t => t.Provider == PreviewProvider.QuickLook && t.Running)
-				?? detected.FirstOrDefault(t => t.Provider == PreviewProvider.Seer && t.Running)
+				?? detected.FirstOrDefault(t => t.Provider == PreviewProvider.Seer && t.Running && t.Installed)
 				?? detected.FirstOrDefault(t => t.Provider == PreviewProvider.PowerToysPeek && t.Installed)
 				?? detected.FirstOrDefault(t => t.Provider == PreviewProvider.QuickLook && t.Installed)
 				?? detected.FirstOrDefault(t => t.Provider == PreviewProvider.Seer && t.Installed);
 	}
 
-	public static bool IsEnabled(AppSettings settings)
+	static DetectedPreviewTool? Resolve(PreviewProvider provider, IReadOnlyList<DetectedPreviewTool> tools) =>
+		provider == PreviewProvider.Auto ? ResolveAuto(tools) : tools.FirstOrDefault(t => t.Provider == provider && t.Installed);
+
+	public static bool CanPreviewFromHook(AppSettings settings)
 	{
-		var detected = DetectAll();
-		return settings.PreviewTool switch
+		var provider = settings.PreviewTool;
+		if (provider == PreviewProvider.None)
 		{
-			PreviewProvider.None => false,
-			PreviewProvider.Auto => ResolveAuto(detected) != null,
-			PreviewProvider.QuickLook => detected.FirstOrDefault(t => t.Provider == PreviewProvider.QuickLook)?.Installed == true,
-			PreviewProvider.PowerToysPeek => detected.FirstOrDefault(t => t.Provider == PreviewProvider.PowerToysPeek)?.Installed == true,
-			PreviewProvider.Seer => detected.FirstOrDefault(t => t.Provider == PreviewProvider.Seer)?.Installed == true,
-			PreviewProvider.Custom => !string.IsNullOrWhiteSpace(settings.CustomPreviewPath) && File.Exists(settings.CustomPreviewPath),
-		};
+			return false;
+		}
+		string? customPath = provider == PreviewProvider.Custom ? settings.CustomPreviewPath?.Trim() : null;
+		if (_pendingHookCheck is { } pending && pending.Provider == provider && pending.CustomPath == customPath)
+		{
+			if (!pending.Check.IsCompleted)
+			{
+				return false;
+			}
+			_pendingHookCheck = null;
+			if (pending.Check.GetAwaiter().GetResult())
+			{
+				// 离开钩子后 Preview 还会按当前进程和文件状态重新选取工具。
+				return true;
+			}
+		}
+		// 安装位置可能在断开的共享盘上。给同步按键判定限定时间，慢查询留在后台完成。
+		var check = Task.Run(() => provider == PreviewProvider.Custom ? File.Exists(customPath) : ResolveForPreview(provider) != null);
+		if (check.Wait(35))
+		{
+			_pendingHookCheck = null;
+			return check.Result;
+		}
+		_pendingHookCheck = (provider, customPath, check);
+		return false;
+	}
+
+	static DetectedPreviewTool? ResolveForPreview(PreviewProvider provider)
+	{
+		var cached = _installed;
+		if (cached != null && Resolve(provider, DetectAll(cached)) is { } tool)
+		{
+			return tool;
+		}
+		return Resolve(provider, DetectAll(refresh: true));
 	}
 
 	/// <summary>
@@ -86,44 +117,29 @@ internal static class FilePreview
 		{
 			return false;
 		}
-		var detected = DetectAll();
-		var target = settings.PreviewTool switch
-		{
-			PreviewProvider.None => PreviewProvider.None,
-			PreviewProvider.Auto => ResolveAuto(detected)?.Provider ?? PreviewProvider.None,
-			PreviewProvider.QuickLook => PreviewProvider.QuickLook,
-			PreviewProvider.PowerToysPeek => PreviewProvider.PowerToysPeek,
-			PreviewProvider.Seer => PreviewProvider.Seer,
-			PreviewProvider.Custom => PreviewProvider.Custom,
-		};
+		var tool = settings.PreviewTool == PreviewProvider.Custom ? null : ResolveForPreview(settings.PreviewTool);
+		var target = tool?.Provider ?? (settings.PreviewTool == PreviewProvider.Custom ? PreviewProvider.Custom : PreviewProvider.None);
 		switch (target)
 		{
 			case PreviewProvider.None:
 				return false;
 			case PreviewProvider.QuickLook:
 			{
-				var tool = detected.FirstOrDefault(t => t.Provider == PreviewProvider.QuickLook);
-				if (tool?.Installed != true)
-				{
-					return false;
-				}
 				var path = paths[0];
-				_ = Task.Run(() => InvokeQuickLook(path, tool.ExePath, tool.Running));
+				_ = Task.Run(() => InvokeQuickLook(path));
 				return true;
 			}
 			case PreviewProvider.PowerToysPeek:
 			{
-				var tool = detected.FirstOrDefault(t => t.Provider == PreviewProvider.PowerToysPeek);
 				if (tool?.ExePath is not string exe || !File.Exists(exe))
 				{
 					return false;
 				}
-				_ = Task.Run(() => InvokePowerToysPeek(exe, paths));
+				PeekPreview.Enqueue(exe, paths);
 				return true;
 			}
 			case PreviewProvider.Seer:
 			{
-				var tool = detected.FirstOrDefault(t => t.Provider == PreviewProvider.Seer);
 				if (tool?.ExePath is not string exe || !File.Exists(exe))
 				{
 					return false;
@@ -168,15 +184,17 @@ internal static class FilePreview
 		return paths;
 	}
 
-	static DetectedPreviewTool DetectQuickLook()
-	{
-		var (running, processExe) = FindRunningProcess("QuickLook");
-		string? exe = processExe ?? FindExistingFile(
+	static string? FindQuickLook() => FindExistingFile(
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "QuickLook", "QuickLook.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "QuickLook", "QuickLook.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "QuickLook", "QuickLook.exe"))
 			?? FindAppPath("QuickLook.exe")
 			?? FindInUninstall("QuickLook", "QuickLook.exe");
+
+	static DetectedPreviewTool DetectQuickLook(string? installedPath)
+	{
+		var (running, processExe) = FindRunningProcess("QuickLook");
+		string? exe = processExe ?? (File.Exists(installedPath) ? installedPath : null);
 		bool storeApp = exe?.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) == true;
 		bool installed = running || exe != null;
 		string status = running
@@ -185,27 +203,24 @@ internal static class FilePreview
 		return new DetectedPreviewTool(PreviewProvider.QuickLook, "QuickLook", installed, running, exe, status);
 	}
 
-	static DetectedPreviewTool DetectPowerToysPeek()
-	{
-		string? exe = FindExistingFile(
+	internal static string? FindPowerToysPeek() => FindExistingFile(
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PowerToys", "WinUI3Apps", "PowerToys.Peek.UI.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerToys", "WinUI3Apps", "PowerToys.Peek.UI.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "PowerToys", "WinUI3Apps", "PowerToys.Peek.UI.exe"))
 			?? FindInUninstall("PowerToys", @"WinUI3Apps\PowerToys.Peek.UI.exe");
-		bool installed = exe != null;
-		return new DetectedPreviewTool(PreviewProvider.PowerToysPeek, "PowerToys Peek", installed, false, exe, installed ? "已安装" : "未检测到");
-	}
 
-	static DetectedPreviewTool DetectSeer()
-	{
-		var (running, processExe) = FindRunningProcess("Seer");
-		string? exe = processExe ?? FindExistingFile(
+	static string? FindSeer() => FindExistingFile(
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Seer", "Seer.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Seer", "Seer.exe"),
 			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Seer", "Seer.exe"))
 			?? FindAppPath("Seer.exe")
 			?? FindInUninstall("Seer", "Seer.exe");
-		bool installed = running || exe != null;
+
+	static DetectedPreviewTool DetectSeer(string? installedPath)
+	{
+		var (running, processExe) = FindRunningProcess("Seer");
+		string? exe = processExe ?? (File.Exists(installedPath) ? installedPath : null);
+		bool installed = exe != null;
 		string status = running ? "运行中" : exe != null ? "已安装" : "未检测到";
 		return new DetectedPreviewTool(PreviewProvider.Seer, "Seer", installed, running, exe, status);
 	}
@@ -330,74 +345,20 @@ internal static class FilePreview
 
 	static string? TrimQuotes(string? value) => value?.Trim().Trim('"');
 
-	static void InvokePowerToysPeek(string exePath, IReadOnlyList<string> paths)
-	{
-		string key = string.Join("\0", paths);
-		lock (PeekGate)
-		{
-			int closed = CloseVisiblePeekWindows();
-			// 上次打开的同一组文件还在显示着：再按一次空格就把它关掉，不再重复拉起
-			if (closed > 0 && string.Equals(_lastPeekKey, key, StringComparison.OrdinalIgnoreCase))
-			{
-				_lastPeekKey = null;
-				return;
-			}
-			_lastPeekKey = key;
-		}
-		var args = string.Join(" ", paths.Select(QuoteArg));
-		var workDir = Path.GetDirectoryName(paths[0]) ?? Path.GetDirectoryName(exePath)!;
-		Launch(exePath, args, workDir);
-	}
-
-	/// <summary>
-	/// 向当前所有可见的 PowerToys Peek 预览窗口发送 WM_CLOSE（只关预览窗，不杀后台常驻进程），返回关掉的数量。
-	/// </summary>
-	static int CloseVisiblePeekWindows()
-	{
-		var pids = new HashSet<uint>();
-		foreach (var proc in Process.GetProcessesByName("PowerToys.Peek.UI"))
-		{
-			using (proc)
-			{
-				pids.Add((uint)proc.Id);
-			}
-		}
-		if (pids.Count == 0)
-		{
-			return 0;
-		}
-		int closed = 0;
-		EnumWindows((hwnd, _) =>
-		{
-			if (!IsWindowVisible(hwnd))
-			{
-				return true;
-			}
-			GetWindowThreadProcessId(hwnd, out uint pid);
-			if (!pids.Contains(pid))
-			{
-				return true;
-			}
-			var rect = NativeMethods.GetWindowRect(hwnd);
-			if (rect.Width > 50 && rect.Height > 50)
-			{
-				PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-				closed++;
-			}
-			return true;
-		}, IntPtr.Zero);
-		return closed;
-	}
-
-	static void InvokeQuickLook(string filePath, string? exePath, bool wasRunning)
+	static void InvokeQuickLook(string filePath)
 	{
 		if (TrySendQuickLookPipe(filePath))
 		{
 			return;
 		}
-		if (!wasRunning && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+		// 管道连接失败时重新检测一次，处理选定工具后进程刚退出或安装路径已改变的情况。
+		var tool = DetectAll(refresh: true).First(t => t.Provider == PreviewProvider.QuickLook);
+		if (!tool.Running && tool.ExePath is string exePath)
 		{
 			Launch(exePath, string.Empty, Path.GetDirectoryName(exePath)!);
+		}
+		if (tool.Installed)
+		{
 			for (int i = 0; i < 10; i++)
 			{
 				Thread.Sleep(150);
@@ -455,7 +416,7 @@ internal static class FilePreview
 		return replaced ? result : $"{result} {quoted}";
 	}
 
-	static string QuoteArg(string arg)
+	internal static string QuoteArg(string arg)
 	{
 		var sb = new StringBuilder(arg.Length + 4);
 		sb.Append('"');

@@ -2044,7 +2044,8 @@ internal sealed class FenceManager
 		}
 		if (_mouse == null)
 		{
-			_mouse = new DesktopMouseWatcher(_dispatcher);
+			_mouse = new DesktopMouseWatcher(_dispatcher, () => FilePreview.CanPreviewFromHook(Settings));
+			_ = Task.Run(() => FilePreview.DetectAll());
 			_mouse.DoubleClicked += ToggleHidden;
 			_mouse.BlankPressed += additive =>
 			{
@@ -2100,20 +2101,7 @@ internal sealed class FenceManager
 		_mouse.DoubleClickEnabled = Settings.DoubleClickToHide;
 		_mouse.CreateEnabled = Settings.DrawToCreate;
 		_mouse.TakeoverEnabled = takeover;
-		_mouse.PreviewEnabled = FilePreview.IsEnabled(Settings);
 		_mouse.Start();
-		_ = Task.Run(() =>
-		{
-			FilePreview.DetectAll();
-			bool enabled = FilePreview.IsEnabled(Settings);
-			_dispatcher.BeginInvoke(() =>
-			{
-				if (_mouse != null)
-				{
-					_mouse.PreviewEnabled = enabled;
-				}
-			});
-		});
 	}
 
 	/// <summary>

@@ -89,7 +89,7 @@ internal sealed class DesktopMouseWatcher : IDisposable
 	volatile bool _createEnabled;
 	volatile bool _takeoverEnabled;
 	volatile bool _menuOpen;
-	volatile bool _previewEnabled;
+	readonly Func<bool> _canPreview;
 
 	// 以下状态只在钩子线程上读写
 	uint _lastTime;
@@ -105,9 +105,10 @@ internal sealed class DesktopMouseWatcher : IDisposable
 	// 以下状态只在界面线程上读写
 	bool _checking;
 
-	public DesktopMouseWatcher(Dispatcher uiDispatcher)
+	public DesktopMouseWatcher(Dispatcher uiDispatcher, Func<bool> canPreview)
 	{
 		_uiDispatcher = uiDispatcher;
+		_canPreview = canPreview;
 		// 委托必须由字段持有，否则被 GC 回收后钩子回调会崩溃
 		_callback = HookCallback;
 		_keyboardCallback = KeyboardCallback;
@@ -173,15 +174,6 @@ internal sealed class DesktopMouseWatcher : IDisposable
 	{
 		get => _doubleClickEnabled;
 		set => _doubleClickEnabled = value;
-	}
-
-	/// <summary>
-	/// 启用了空格键调用第三方文件预览工具（#32）。
-	/// </summary>
-	public bool PreviewEnabled
-	{
-		get => _previewEnabled;
-		set => _previewEnabled = value;
 	}
 
 	/// <summary>
@@ -314,7 +306,7 @@ internal sealed class DesktopMouseWatcher : IDisposable
 			{
 				// 不排除注入的按键：屏幕键盘、触摸键盘和宏工具发出的 Delete 同样会作用到隐藏的图标上
 				var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-				if (MapKey(info.vkCode) is DesktopKey key && IsDesktopFocused())
+				if (MapKey(info.vkCode) is DesktopKey key && IsDesktopFocused() && (key != DesktopKey.Preview || _canPreview()))
 				{
 					bool shift = IsPressed(VK_SHIFT);
 					_uiDispatcher.BeginInvoke(() => KeyIntercepted?.Invoke(key, shift));
@@ -341,7 +333,7 @@ internal sealed class DesktopMouseWatcher : IDisposable
 		bool alt = IsPressed(VK_MENU);
 		return (int)vk switch
 		{
-			VK_SPACE when _previewEnabled && !ctrl && !shift && !alt => DesktopKey.Preview,
+			VK_SPACE when !ctrl && !shift && !alt => DesktopKey.Preview,
 			VK_DELETE => shift ? DesktopKey.DeletePermanently : DesktopKey.Delete,
 			VK_RETURN when alt => DesktopKey.Properties,
 			VK_RETURN => DesktopKey.Open,

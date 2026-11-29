@@ -64,7 +64,6 @@ internal sealed class DesktopTakeover : IDisposable
 	readonly FenceManager _manager;
 	readonly Dispatcher _dispatcher;
 
-	public bool PreviewEnabled => FilePreview.IsEnabled(_manager.Settings);
 	readonly List<DesktopLayerWindow> _layers = [];
 	readonly DispatcherTimer _layoutTimer;
 	readonly WinEventProc _objectCallback;
@@ -1373,7 +1372,7 @@ internal sealed class DesktopTakeover : IDisposable
 	/// 按键命令：来自获得焦点的图标层，或桌面在前台时被键盘钩子拦下的按键。
 	/// </summary>
 	/// <param name="shift">是否按着 Shift（方向键追加选择）。</param>
-	public void HandleKey(DesktopKey key, bool shift = false)
+	public bool HandleKey(DesktopKey key, bool shift = false)
 	{
 		var selected = _layers.SelectMany(l => l.SelectedItems).ToList();
 		// 打开、删除、复制、剪切作用于整个桌面选中的图标，包括分区里一起选中的
@@ -1381,8 +1380,9 @@ internal sealed class DesktopTakeover : IDisposable
 		var owner = _layers.FirstOrDefault(l => l.SelectedItems.Count > 0) ?? _layers.FirstOrDefault();
 		if (owner == null)
 		{
-			return;
+			return false;
 		}
+		bool handled = true;
 		Action action = key switch
 		{
 			DesktopKey.Open => () => Open(all, owner.Handle),
@@ -1397,7 +1397,7 @@ internal sealed class DesktopTakeover : IDisposable
 			DesktopKey.Redo => () => DesktopHost.PostViewCommand(DesktopHost.ViewCommand.Redo),
 			DesktopKey.ContextMenu => () => ShowMenuForSelection(owner, selected),
 			DesktopKey.Properties => () => ShowPropertiesForSelection(owner),
-			DesktopKey.Preview => () => FilePreview.Preview(_manager.Settings, selected.Count > 0 ? selected : all),
+			DesktopKey.Preview => () => handled = FilePreview.Preview(Settings, selected.Count > 0 ? selected : all),
 			DesktopKey.Left or DesktopKey.Up or DesktopKey.Right or DesktopKey.Down or DesktopKey.Home or DesktopKey.End => () => Navigate(key, shift),
 		};
 		action();
@@ -1405,6 +1405,7 @@ internal sealed class DesktopTakeover : IDisposable
 		{
 			Items.RefreshSoon();
 		}
+		return handled;
 	}
 
 	/// <summary>

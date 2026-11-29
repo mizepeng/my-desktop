@@ -894,7 +894,7 @@ internal partial class DesktopLayerWindow : Window
 		var key = e.Key == Key.System ? e.SystemKey : e.Key;
 		DesktopKey? command = key switch
 		{
-			Key.Space when !ctrl && !shift && !alt && _takeover.PreviewEnabled => DesktopKey.Preview,
+			Key.Space when !ctrl && !shift && !alt => DesktopKey.Preview,
 			Key.Enter when alt => DesktopKey.Properties,
 			Key.Enter => DesktopKey.Open,
 			Key.Delete => shift ? DesktopKey.DeletePermanently : DesktopKey.Delete,
@@ -918,7 +918,8 @@ internal partial class DesktopLayerWindow : Window
 		};
 		if (command is DesktopKey value)
 		{
-			_takeover.HandleKey(value, shift);
+			e.Handled = _takeover.HandleKey(value, shift);
+			return;
 		}
 		else if (key == Key.F5)
 		{
