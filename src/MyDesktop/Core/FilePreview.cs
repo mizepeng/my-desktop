@@ -5,7 +5,9 @@ using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 using MyDesktop.Models;
+using MyDesktop.Native;
 using MyDesktop.Views;
+using static MyDesktop.Native.NativeMethods;
 
 namespace MyDesktop.Core;
 
@@ -19,7 +21,9 @@ internal static class FilePreview
 {
 	static readonly UTF8Encoding Utf8NoBom = new(false);
 	static readonly object DetectGate = new();
+	static readonly object PeekGate = new();
 	static IReadOnlyList<DetectedPreviewTool>? _cached;
+	static string? _lastPeekKey;
 
 	public static IReadOnlyList<DetectedPreviewTool> DetectAll(bool refresh = false)
 	{
@@ -114,9 +118,7 @@ internal static class FilePreview
 				{
 					return false;
 				}
-				var args = string.Join(" ", paths.Select(QuoteArg));
-				var workDir = Path.GetDirectoryName(paths[0]) ?? Path.GetDirectoryName(exe)!;
-				_ = Task.Run(() => Launch(exe, args, workDir));
+				_ = Task.Run(() => InvokePowerToysPeek(exe, paths));
 				return true;
 			}
 			case PreviewProvider.Seer:
@@ -327,6 +329,65 @@ internal static class FilePreview
 	}
 
 	static string? TrimQuotes(string? value) => value?.Trim().Trim('"');
+
+	static void InvokePowerToysPeek(string exePath, IReadOnlyList<string> paths)
+	{
+		string key = string.Join("\0", paths);
+		lock (PeekGate)
+		{
+			int closed = CloseVisiblePeekWindows();
+			// 上次打开的同一组文件还在显示着：再按一次空格就把它关掉，不再重复拉起
+			if (closed > 0 && string.Equals(_lastPeekKey, key, StringComparison.OrdinalIgnoreCase))
+			{
+				_lastPeekKey = null;
+				return;
+			}
+			_lastPeekKey = key;
+		}
+		var args = string.Join(" ", paths.Select(QuoteArg));
+		var workDir = Path.GetDirectoryName(paths[0]) ?? Path.GetDirectoryName(exePath)!;
+		Launch(exePath, args, workDir);
+	}
+
+	/// <summary>
+	/// 向当前所有可见的 PowerToys Peek 预览窗口发送 WM_CLOSE（只关预览窗，不杀后台常驻进程），返回关掉的数量。
+	/// </summary>
+	static int CloseVisiblePeekWindows()
+	{
+		var pids = new HashSet<uint>();
+		foreach (var proc in Process.GetProcessesByName("PowerToys.Peek.UI"))
+		{
+			using (proc)
+			{
+				pids.Add((uint)proc.Id);
+			}
+		}
+		if (pids.Count == 0)
+		{
+			return 0;
+		}
+		int closed = 0;
+		EnumWindows((hwnd, _) =>
+		{
+			if (!IsWindowVisible(hwnd))
+			{
+				return true;
+			}
+			GetWindowThreadProcessId(hwnd, out uint pid);
+			if (!pids.Contains(pid))
+			{
+				return true;
+			}
+			var rect = NativeMethods.GetWindowRect(hwnd);
+			if (rect.Width > 50 && rect.Height > 50)
+			{
+				PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+				closed++;
+			}
+			return true;
+		}, IntPtr.Zero);
+		return closed;
+	}
 
 	static void InvokeQuickLook(string filePath, string? exePath, bool wasRunning)
 	{
