@@ -161,6 +161,7 @@ internal partial class SettingsWindow : Window
 		DesktopFontSizeSlider.Value = Settings.DesktopFontSize;
 		OverlaySettings.LoadValues();
 		ShowIconNamesBox.IsChecked = Settings.ShowIconNames;
+		FollowTextScaleBox.IsChecked = Settings.FollowTextScale;
 		ThumbnailExtensionsBox.Text = Settings.ThumbnailExtensions;
 		HardwareAccelerationBox.IsChecked = Settings.HardwareAcceleration;
 		FlightAnimationBox.IsChecked = Settings.FlightAnimation;
@@ -452,6 +453,9 @@ internal partial class SettingsWindow : Window
 		bool desktopMenuChanged = Settings.DesktopContextMenu != desktopMenu;
 		bool names = ShowIconNamesBox.IsChecked == true;
 		bool namesChanged = Settings.ShowIconNames != names;
+		bool followScale = FollowTextScaleBox.IsChecked == true;
+		bool followScaleChanged = Settings.FollowTextScale != followScale;
+		Settings.FollowTextScale = followScale;
 		bool hardware = HardwareAccelerationBox.IsChecked == true;
 		bool hardwareChanged = Settings.HardwareAcceleration != hardware;
 		Settings.FlightAnimation = FlightAnimationBox.IsChecked == true;
@@ -488,6 +492,10 @@ internal partial class SettingsWindow : Window
 		if (namesChanged)
 		{
 			_manager.RefreshAllViewMode();
+		}
+		if (followScaleChanged)
+		{
+			_manager.ApplyFonts();
 		}
 		if (hardwareChanged)
 		{
@@ -1081,6 +1089,7 @@ internal partial class SettingsWindow : Window
 				Settings.DesktopFontFamily = defaults.DesktopFontFamily;
 				Settings.DesktopFontSize = defaults.DesktopFontSize;
 				Settings.ShowIconNames = defaults.ShowIconNames;
+				Settings.FollowTextScale = defaults.FollowTextScale;
 				Settings.TextShadow = defaults.TextShadow;
 				Settings.FlightAnimation = defaults.FlightAnimation;
 				bool thumbnailsReset = !OrganizeRule.ParseExtensions(Settings.ThumbnailExtensions).SetEquals(OrganizeRule.ParseExtensions(defaults.ThumbnailExtensions));

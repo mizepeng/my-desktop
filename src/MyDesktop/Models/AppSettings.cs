@@ -462,6 +462,12 @@ public sealed class AppSettings
 	public double FenceFontSize { get; set; } = 12;
 
 	/// <summary>
+	/// 分区和桌面图标的字号跟随系统「设置 → 辅助功能 → 文本大小」：设置里的字号再乘上系统的放大比例，系统改了立即生效。
+	/// 资源管理器桌面的图标文字也跟随它。
+	/// </summary>
+	public bool FollowTextScale { get; set; } = true;
+
+	/// <summary>
 	/// 桌面上散放图标名称的字体（字体族名称）；为空时用系统界面字体。
 	/// </summary>
 	public string? DesktopFontFamily { get; set; }

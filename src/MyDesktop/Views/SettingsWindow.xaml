@@ -485,6 +485,14 @@
 						</StackPanel>
 					</Border>
 					<Border Style="{StaticResource Card}">
+						<CheckBox x:Name="FollowTextScaleBox" Click="Setting_Changed">
+							<StackPanel>
+								<TextBlock Text="字号跟随系统的文本大小" />
+								<TextBlock Style="{StaticResource Hint}" Text="Windows「设置 → 辅助功能 → 文本大小」调大后，分区和桌面图标的文字按同样的比例放大，系统改了立即生效；和显示缩放是两回事" />
+							</StackPanel>
+						</CheckBox>
+					</Border>
+					<Border Style="{StaticResource Card}">
 						<CheckBox x:Name="ShowIconNamesBox" Click="Setting_Changed">
 							<StackPanel>
 								<TextBlock Text="显示图标名称" />

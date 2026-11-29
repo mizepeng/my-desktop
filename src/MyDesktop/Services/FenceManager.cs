@@ -252,6 +252,8 @@ internal sealed class FenceManager
 		// 系统关掉了「显示桌面图标」时桌面上没有图标可以飞；启动时就藏起了图标或分区的、关掉了飞入动画的也不播
 		_flyInAtStartup = Settings.FlightAnimation && !DesktopHost.IconsHiddenBySystem() && !_iconsHidden && !_fencesHidden;
 		PruneHighlights();
+		// 分区和桌面图标层打开时就按系统文本大小排字
+		TextFont.Scale = Settings.FollowTextScale ? TextFont.ReadSystemScale() : 1;
 		foreach (var model in Settings.Fences.ToList())
 		{
 			OpenWindow(model);
@@ -284,6 +286,7 @@ internal sealed class FenceManager
 		ApplyMouseHookSettings();
 		Organizer.ApplyWatchSetting();
 		WatchElevationSettings();
+		WatchTextScale();
 		WatchShellChanges();
 		DesktopMenu.Apply(Settings.DesktopContextMenu);
 		_watchdogTimer.Start();
@@ -2278,6 +2281,24 @@ internal sealed class FenceManager
 	/// 快捷方式属性「兼容性」页的「以管理员身份运行此程序」记在这两个键里（当前用户 / 所有用户），
 	/// 改动不会触碰快捷方式文件，要单独监视才能及时更新图标上的管理员盾牌。
 	/// </summary>
+	/// <summary>
+	/// 系统的文本大小（辅助功能）改了就重新套用字号：值在 HKCU\Software\Microsoft\Accessibility 的 TextScaleFactor。
+	/// </summary>
+	void WatchTextScale()
+	{
+		var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Accessibility", false);
+		var watcher = new RegistryWatcher(key);
+		watcher.Changed += () => _dispatcher.BeginInvoke(() =>
+		{
+			if (Settings.FollowTextScale && TextFont.ReadSystemScale() != TextFont.Scale)
+			{
+				Log.Info($"系统文本大小改为 {TextFont.ReadSystemScale():P0}");
+				ApplyFonts();
+			}
+		});
+		_registryWatchers.Add(watcher);
+	}
+
 	void WatchElevationSettings()
 	{
 		const string layers = @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
@@ -2387,6 +2408,7 @@ internal sealed class FenceManager
 	/// </summary>
 	public void ApplyFonts()
 	{
+		TextFont.Scale = Settings.FollowTextScale ? TextFont.ReadSystemScale() : 1;
 		foreach (var window in _windows)
 		{
 			window.ApplyFonts();
