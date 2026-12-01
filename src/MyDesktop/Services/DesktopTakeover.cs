@@ -113,7 +113,7 @@ internal sealed class DesktopTakeover : IDisposable
 	// 正被挪出分区底下的新图标：资源管理器报告的原格子、要挪到的格子和开始挪的时刻。
 	// 资源管理器报告新位置之前，图标层直接画在要挪到的格子上，不在分区底下露一下再跳过去
 	readonly Dictionary<string, (POINT From, POINT To, DateTime Since)> _movingOut = new(StringComparer.OrdinalIgnoreCase);
-	// 上一次处理的桌面视图，用来认出关着自动排列时的「排序方式」（见 ArrangeAfterSort）；为 null 时下一次读到的不和它比
+	// 上一次处理的桌面视图，用来认出关着自动排列时的「排序方式」和刚关掉自动排列（见 ArrangeAroundFences）；为 null 时下一次读到的不和它比
 	DesktopSnapshot? _lastSnapshot;
 
 	public DesktopTakeover(FenceManager manager)
@@ -305,8 +305,8 @@ internal sealed class DesktopTakeover : IDisposable
 		_manager.OnDesktopItemsChanged();
 		SettleMovingOut();
 		// 先决定落在分区底下的图标挪到哪里，图标层第一次画它就画在那里，不在分区底下露一下（Max 实测）。
-		// 认成排序时全部散放图标都重新排过，新图标也在里面
-		if (!ArrangeAfterSort(previous))
+		// 认成排序或刚关掉自动排列时全部散放图标都重新排过，新图标也在里面
+		if (!ArrangeAroundFences(previous))
 		{
 			MoveOutFromUnderFences(fresh);
 		}
@@ -1136,36 +1136,50 @@ internal sealed class DesktopTakeover : IDisposable
 	/// 不是本程序刚写回的位置，至少两个图标换了格子，而且现在全部图标（含分区里的，它们在资源管理器里仍占着格子）
 	/// 恰好从首格起逐列排满、中间没有空格。用户拖动图标经过本程序、写回后一段时间内不认；刷新、新建文件不挪已有图标；
 	/// 本程序排过以后分区挡住的格子空着，下一次读到时不会再认成排序。
+	/// 刚关掉自动排列时也这样排一次：开着时散放图标避开分区只是本程序画出来的，资源管理器里仍是从首格起逐列排满，
+	/// 关掉后按资源管理器的位置画，原来被分区挡住的那几格里的图标就掉进分区底下（Max 实测）；按同样的顺序和避让写回后，图标留在关掉前看到的位置。
 	/// </summary>
-	/// <returns>是否认成了排序（不论有没有图标要挪）。</returns>
-	bool ArrangeAfterSort(DesktopSnapshot? previous)
+	/// <returns>是否认成了排序或刚关掉自动排列（不论有没有图标要挪）。</returns>
+	bool ArrangeAroundFences(DesktopSnapshot? previous)
 	{
 		if (!_active || _dpiRelayoutPending || previous == null || Items.Snapshot is not DesktopSnapshot snapshot || ReferenceEquals(snapshot, previous)
-				|| snapshot.AutoArrange || previous.AutoArrange || snapshot.Items.Count < 2)
+				|| snapshot.AutoArrange || snapshot.Items.Count < 2)
 		{
 			return false;
 		}
 		var spacing = snapshot.Spacing;
 		if (spacing.X <= 0 || spacing.Y <= 0 || spacing.X != previous.Spacing.X || spacing.Y != previous.Spacing.Y || snapshot.IconSize != previous.IconSize
-				|| !snapshot.ListBounds.Equals(previous.ListBounds) || DateTime.UtcNow - Items.LastMoveAt < MoveOutWait)
+				|| !snapshot.ListBounds.Equals(previous.ListBounds))
 		{
 			return false;
 		}
-		int changed = snapshot.Items.Count(e => previous.ByKey.GetValueOrDefault(e.Key) is DesktopEntry old
-				&& (old.Position.X != e.Position.X || old.Position.Y != e.Position.Y));
-		if (changed < 2)
+		// 关掉自动排列时图标不动，只是报告位置的方式变了（见 ToCell），不看换了格子的数量
+		bool turnedOff = previous.AutoArrange;
+		int changed = 0;
+		if (!turnedOff)
 		{
-			return false;
+			if (DateTime.UtcNow - Items.LastMoveAt < MoveOutWait)
+			{
+				return false;
+			}
+			changed = snapshot.Items.Count(e => previous.ByKey.GetValueOrDefault(e.Key) is DesktopEntry old
+					&& (old.Position.X != e.Position.X || old.Position.Y != e.Position.Y));
+			if (changed < 2)
+			{
+				return false;
+			}
 		}
 		if (PackedGrid(snapshot, out string reason) is not { } packed)
 		{
-			Log.Info($"关着自动排列时资源管理器挪了 {changed} 个图标，{reason}，不当成排序");
+			Log.Info(turnedOff
+					? $"刚关掉自动排列，但资源管理器的图标不是逐列排满的（{reason}），散放图标按资源管理器的位置显示"
+					: $"关着自动排列时资源管理器挪了 {changed} 个图标，{reason}，不当成排序");
 			return false;
 		}
 		var (origin, rows, grid) = packed;
 		POINT At((int Col, int Row) g) => new(origin.X + g.Col * spacing.X, origin.Y + g.Row * spacing.Y);
 		(int Col, int Row) IndexOf(POINT p) => ((p.X - origin.X) / spacing.X, (p.Y - origin.Y) / spacing.Y);
-		// 散放图标按资源管理器排出的新顺序（逐列从上到下）排开
+		// 散放图标按资源管理器排的顺序（逐列从上到下）排开
 		var loose = LooseEntries(snapshot).Where(e => grid.ContainsKey(e.Key)).OrderBy(e => grid[e.Key].Col).ThenBy(e => grid[e.Key].Row).ToList();
 		var cells = FreeCells(origin, rows, spacing, _manager.FenceLayoutBounds(), loose.Count);
 		var targets = new Dictionary<string, (int Col, int Row)>(StringComparer.OrdinalIgnoreCase);
@@ -1211,8 +1225,8 @@ internal sealed class DesktopTakeover : IDisposable
 			}
 		}
 		int looseMoved = moves.Count(m => targets.ContainsKey(m.Key));
-		Log.Info($"关着自动排列时资源管理器按新顺序排满了全部 {grid.Count} 个图标（排序方式），每列 {rows} 行；"
-				+ $"散放图标 {loose.Count} 个按新顺序排到分区以外，挪动 {looseMoved} 个，另挪开 {moves.Count - looseMoved} 个分区里的图标");
+		Log.Info($"{(turnedOff ? "刚关掉自动排列" : "关着自动排列时资源管理器按新顺序排满了全部图标（排序方式）")}：共 {grid.Count} 个图标，每列 {rows} 行；"
+				+ $"散放图标 {loose.Count} 个按顺序排到分区以外，挪动 {looseMoved} 个，另挪开 {moves.Count - looseMoved} 个分区里的图标");
 		if (moves.Count == 0)
 		{
 			return true;
