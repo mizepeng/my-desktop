@@ -368,30 +368,27 @@ internal static class ItemOps
 		var foregroundBefore = GetForegroundWindow();
 		Log.Info($"打开项目：前台 {DesktopHost.DescribeWindow(foregroundBefore)}，发起窗口 {DesktopHost.DescribeWindow(hwnd)}");
 		Opening?.Invoke();
-		// 打开由资源管理器执行（虚拟项目的默认命令多半也转给它），它不在前台，启动的程序、打开的窗口拿不到前台，被压在原来的窗口后面（实测）。
+		// 打开由资源管理器执行，它不在前台，启动的程序、打开的窗口拿不到前台，被压在原来的窗口后面（实测）。
 		// 本进程这时有前台权限（刚被点击），转让给所有进程，到下次用户输入时系统自动收回。
 		AllowSetForegroundWindow(ASFW_ANY);
 		_ = LogForegroundAfterOpen(foregroundBefore);
 		foreach (var item in items)
 		{
-			Log.Info($"打开 {item.FullPath}：{(item.IsVirtual ? "本进程默认命令" : "资源管理器 ShellExecute")}");
+			var path = OpenPath(item);
+			Log.Info($"打开 {item.FullPath}：{(path == null ? "本进程默认命令" : $"资源管理器 ShellExecute {path}")}");
 			// 给搜索框排「常用」；映射分区里的图标不在搜索范围内，不用记
 			if (desktop)
 			{
 				UsageStats.Add(item.FullPath);
 			}
-			if (item.IsVirtual)
+			if (path == null)
 			{
 				OpenVirtual(hwnd, item, desktop);
 				continue;
 			}
 			try
 			{
-				// 明确目录路径，避免 Shell 给无扩展名的文件夹补上 .lnk 后打开同名快捷方式。
-				var path = item.IsFolder && !Path.EndsInDirectorySeparator(item.FullPath)
-						? item.FullPath + Path.DirectorySeparatorChar
-						: item.FullPath;
-				ExplorerShell.Open(path, Path.GetDirectoryName(item.FullPath) ?? string.Empty);
+				ExplorerShell.Open(path, item.IsVirtual ? string.Empty : Path.GetDirectoryName(item.FullPath) ?? string.Empty);
 			}
 			catch (Exception ex) when (ex is Win32Exception { NativeErrorCode: ErrorCancelled } || ex.HResult == unchecked((int)0x800704C7))
 			{
@@ -417,6 +414,36 @@ internal static class ItemOps
 		Log.Info($"打开后 1.5 秒前台 {DesktopHost.DescribeWindow(after)}{(after == before ? "（与打开前相同）" : "")}");
 	}
 
+	/// <summary>
+	/// 交给资源管理器 ShellExecute 的路径，效果和在资源管理器里双击一样（默认文件管理器换成 Files 等时由它们接手）。
+	/// 系统图标也交给资源管理器：在本进程里执行默认命令的话，被启动的程序继承本进程的环境，
+	/// 自动更新后由安装程序拉起的实例里 Files 当场崩溃，双击此电脑、回收站没反应（Max 公司电脑上遇到，推断是继承了安装程序那条链上的环境）。
+	/// 解析名认不出来的系统图标返回 null，只能在本进程里执行默认命令。
+	/// </summary>
+	static string? OpenPath(FenceItem item)
+	{
+		if (item.IsVirtual)
+		{
+			// 此电脑、回收站、控制面板等，解析名是 ::{CLSID}
+			if (item.FullPath.StartsWith("::", StringComparison.Ordinal))
+			{
+				return "shell:" + item.FullPath;
+			}
+			// 用户文件夹、OneDrive 等，解析名是真实路径
+			if (!Path.IsPathFullyQualified(item.FullPath))
+			{
+				return null;
+			}
+		}
+		// 明确目录路径，避免 Shell 给无扩展名的文件夹补上 .lnk 后打开同名快捷方式。
+		return item.IsFolder && !Path.EndsInDirectorySeparator(item.FullPath)
+				? item.FullPath + Path.DirectorySeparatorChar
+				: item.FullPath;
+	}
+
+	/// <summary>
+	/// 在本进程里执行默认命令，只用于解析名认不出来、没法交给资源管理器的系统图标。
+	/// </summary>
 	static void OpenVirtual(IntPtr hwnd, FenceItem item, bool desktop)
 	{
 		try
