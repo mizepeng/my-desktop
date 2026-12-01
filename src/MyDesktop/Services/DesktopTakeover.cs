@@ -113,6 +113,8 @@ internal sealed class DesktopTakeover : IDisposable
 	// 正被挪出分区底下的新图标：资源管理器报告的原格子、要挪到的格子和开始挪的时刻。
 	// 资源管理器报告新位置之前，图标层直接画在要挪到的格子上，不在分区底下露一下再跳过去
 	readonly Dictionary<string, (POINT From, POINT To, DateTime Since)> _movingOut = new(StringComparer.OrdinalIgnoreCase);
+	// 上一次处理的桌面视图，用来认出关着自动排列时的「排序方式」（见 ArrangeAfterSort）；为 null 时下一次读到的不和它比
+	DesktopSnapshot? _lastSnapshot;
 
 	public DesktopTakeover(FenceManager manager)
 	{
@@ -298,10 +300,16 @@ internal sealed class DesktopTakeover : IDisposable
 			Activate();
 		}
 		var fresh = TakeNewKeys();
+		var previous = _lastSnapshot;
+		_lastSnapshot = Items.Snapshot;
 		_manager.OnDesktopItemsChanged();
 		SettleMovingOut();
-		// 先决定落在分区底下的新图标挪到哪里，图标层第一次画它就画在那里，不在分区底下露一下（Max 实测）
-		MoveOutFromUnderFences(fresh);
+		// 先决定落在分区底下的图标挪到哪里，图标层第一次画它就画在那里，不在分区底下露一下（Max 实测）。
+		// 认成排序时全部散放图标都重新排过，新图标也在里面
+		if (!ArrangeAfterSort(previous))
+		{
+			MoveOutFromUnderFences(fresh);
+		}
 		Relayout();
 		TryPendingRename();
 		PlacePending();
@@ -350,8 +358,9 @@ internal sealed class DesktopTakeover : IDisposable
 			GetWindowThreadProcessId(desktop, out uint process);
 			if (process != _explorerProcess)
 			{
-				// 资源管理器重启后重新读到的是全量，不算新文件
+				// 资源管理器重启后重新读到的是全量，不算新文件，图标位置也不和重启前比
 				_seenKeys = null;
+				_lastSnapshot = null;
 				HookExplorer();
 				Items.RefreshSoon();
 			}
@@ -968,14 +977,21 @@ internal sealed class DesktopTakeover : IDisposable
 		var origin = new POINT(list.Left + snapshot.Items.Min(e => e.Position.X), list.Top + snapshot.Items.Min(e => e.Position.Y));
 		var (work, _) = GetMonitorWorkArea(MonitorFromPoint(origin, MONITOR_DEFAULTTONEAREST));
 		int rows = Math.Max(1, (work.Bottom - origin.Y) / spacing.Y);
-		var blocked = _manager.FenceLayoutBounds();
-		// 分区边缘只压到格子一点点时不算挡住
+		var cells = FreeCells(origin, rows, spacing, _manager.FenceLayoutBounds(), loose.Count);
+		return loose.OrderBy(e => e.Position.X).ThenBy(e => e.Position.Y).Select((e, i) => (e, cells[i])).ToList();
+	}
+
+	/// <summary>
+	/// 从首格起按列（每列 rows 行）依次取 count 个没被分区挡住的格子（格子左上角，屏幕物理像素）；分区边缘只压到格子一点点时不算挡住。
+	/// </summary>
+	static List<POINT> FreeCells(POINT origin, int rows, POINT spacing, List<RECT> blocked, int count)
+	{
 		int insetX = spacing.X / 8;
 		int insetY = spacing.Y / 8;
-		int limit = loose.Count + rows * 100;
+		int limit = count + rows * 100;
 		int cell = 0;
-		var result = new List<(DesktopEntry Entry, POINT Cell)>(loose.Count);
-		foreach (var entry in loose.OrderBy(e => e.Position.X).ThenBy(e => e.Position.Y))
+		var result = new List<POINT>(count);
+		while (result.Count < count)
 		{
 			POINT point;
 			do
@@ -984,7 +1000,7 @@ internal sealed class DesktopTakeover : IDisposable
 				cell++;
 			}
 			while (cell < limit && blocked.Any(b => b.IntersectsWith(new RECT(point.X + insetX, point.Y + insetY, point.X + spacing.X - insetX, point.Y + spacing.Y - insetY))));
-			result.Add((entry, point));
+			result.Add(point);
 		}
 		return result;
 	}
@@ -1088,20 +1104,176 @@ internal sealed class DesktopTakeover : IDisposable
 		Log.Info($"新出现的散放图标：{string.Join("；", notes)}");
 		if (keys.Count > 0)
 		{
-			Items.Move(keys, points);
-			// 资源管理器一直不报告新位置时，也要按时结束「先画在要挪到的格子上」
-			var timer = new DispatcherTimer { Interval = MoveOutWait + TimeSpan.FromMilliseconds(500) };
-			timer.Tick += (_, _) =>
-			{
-				timer.Stop();
-				if (!_disposed && _movingOut.Count > 0)
-				{
-					SettleMovingOut();
-					Relayout();
-				}
-			};
-			timer.Start();
+			MoveAndSettle(keys, points);
 		}
+	}
+
+	/// <summary>
+	/// 把 _movingOut 里登记好的图标写回资源管理器，到时候核对一次。
+	/// </summary>
+	void MoveAndSettle(List<string> keys, List<POINT> points)
+	{
+		Items.Move(keys, points);
+		// 资源管理器一直不报告新位置时，也要按时结束「先画在要挪到的格子上」
+		var timer = new DispatcherTimer { Interval = MoveOutWait + TimeSpan.FromMilliseconds(500) };
+		timer.Tick += (_, _) =>
+		{
+			timer.Stop();
+			if (!_disposed && _movingOut.Count > 0)
+			{
+				SettleMovingOut();
+				Relayout();
+			}
+		};
+		timer.Start();
+	}
+
+	/// <summary>
+	/// 关着自动排列时用户在桌面右键「排序方式」排了一次（#33）：资源管理器不知道分区，把全部图标按新顺序从首格起逐列排满，
+	/// 排进分区盖住的格子里的就看不见了，「此电脑」「回收站」也跟着跑位。认出这种排列后，按新顺序把散放图标从首格起逐列排开，
+	/// 跳过被分区挡住的格子（和自动排列一样，见 Arrange），并写回资源管理器，退出本程序后图标也在看得见的地方。
+	/// 菜单在资源管理器里，本程序不知道用户点了什么，只能按结果认：和上一次比，视图设置（间距、图标大小、列表范围）没变，
+	/// 不是本程序刚写回的位置，至少两个图标换了格子，而且现在全部图标（含分区里的，它们在资源管理器里仍占着格子）
+	/// 恰好从首格起逐列排满、中间没有空格。用户拖动图标经过本程序、写回后一段时间内不认；刷新、新建文件不挪已有图标；
+	/// 本程序排过以后分区挡住的格子空着，下一次读到时不会再认成排序。
+	/// </summary>
+	/// <returns>是否认成了排序（不论有没有图标要挪）。</returns>
+	bool ArrangeAfterSort(DesktopSnapshot? previous)
+	{
+		if (!_active || _dpiRelayoutPending || previous == null || Items.Snapshot is not DesktopSnapshot snapshot || ReferenceEquals(snapshot, previous)
+				|| snapshot.AutoArrange || previous.AutoArrange || snapshot.Items.Count < 2)
+		{
+			return false;
+		}
+		var spacing = snapshot.Spacing;
+		if (spacing.X <= 0 || spacing.Y <= 0 || spacing.X != previous.Spacing.X || spacing.Y != previous.Spacing.Y || snapshot.IconSize != previous.IconSize
+				|| !snapshot.ListBounds.Equals(previous.ListBounds) || DateTime.UtcNow - Items.LastMoveAt < MoveOutWait)
+		{
+			return false;
+		}
+		int changed = snapshot.Items.Count(e => previous.ByKey.GetValueOrDefault(e.Key) is DesktopEntry old
+				&& (old.Position.X != e.Position.X || old.Position.Y != e.Position.Y));
+		if (changed < 2)
+		{
+			return false;
+		}
+		if (PackedGrid(snapshot, out string reason) is not { } packed)
+		{
+			Log.Info($"关着自动排列时资源管理器挪了 {changed} 个图标，{reason}，不当成排序");
+			return false;
+		}
+		var (origin, rows, grid) = packed;
+		POINT At((int Col, int Row) g) => new(origin.X + g.Col * spacing.X, origin.Y + g.Row * spacing.Y);
+		(int Col, int Row) IndexOf(POINT p) => ((p.X - origin.X) / spacing.X, (p.Y - origin.Y) / spacing.Y);
+		// 散放图标按资源管理器排出的新顺序（逐列从上到下）排开
+		var loose = LooseEntries(snapshot).Where(e => grid.ContainsKey(e.Key)).OrderBy(e => grid[e.Key].Col).ThenBy(e => grid[e.Key].Row).ToList();
+		var cells = FreeCells(origin, rows, spacing, _manager.FenceLayoutBounds(), loose.Count);
+		var targets = new Dictionary<string, (int Col, int Row)>(StringComparer.OrdinalIgnoreCase);
+		for (int i = 0; i < loose.Count; i++)
+		{
+			targets[loose[i].Key] = IndexOf(cells[i]);
+		}
+		var targetCells = targets.Values.ToHashSet();
+		var occupied = grid.ToDictionary(p => p.Value, p => p.Key);
+		var moves = new List<(string Key, (int Col, int Row) To)>();
+		// 分区里的图标在资源管理器里仍占着格子。开着「将图标与网格对齐」时写到被占的格子上会被顺延（见 MoveTo），
+		// 所以占着散放图标要去的格子的，先挪到后面没人占、也没人要去的格子上，腾出位置
+		int spare = 0;
+		foreach (var (key, from) in grid.Where(p => !targets.ContainsKey(p.Key) && targetCells.Contains(p.Value)).OrderBy(p => p.Value.Col).ThenBy(p => p.Value.Row).ToList())
+		{
+			(int Col, int Row) to;
+			do
+			{
+				to = (spare / rows, spare % rows);
+				spare++;
+			}
+			while (occupied.ContainsKey(to) || targetCells.Contains(to));
+			occupied.Remove(from);
+			occupied[to] = key;
+			moves.Add((key, to));
+		}
+		// 散放图标先后次序和格子次序一致，不会互相占着对方要去的格子转圈；每一轮先摆要去的格子已经空出来的
+		var pending = loose.Select(e => e.Key).Where(k => targets[k] != grid[k]).ToList();
+		while (pending.Count > 0)
+		{
+			var ready = pending.Where(k => !occupied.ContainsKey(targets[k])).ToList();
+			if (ready.Count == 0)
+			{
+				Log.Warn($"排序后重排散放图标：{pending.Count} 个图标要去的格子一直被占着，照原样写回，可能被资源管理器顺延");
+				ready = pending;
+			}
+			foreach (var key in ready.ToList())
+			{
+				occupied.Remove(grid[key]);
+				occupied[targets[key]] = key;
+				moves.Add((key, targets[key]));
+				pending.Remove(key);
+			}
+		}
+		int looseMoved = moves.Count(m => targets.ContainsKey(m.Key));
+		Log.Info($"关着自动排列时资源管理器按新顺序排满了全部 {grid.Count} 个图标（排序方式），每列 {rows} 行；"
+				+ $"散放图标 {loose.Count} 个按新顺序排到分区以外，挪动 {looseMoved} 个，另挪开 {moves.Count - looseMoved} 个分区里的图标");
+		if (moves.Count == 0)
+		{
+			return true;
+		}
+		var keys = new List<string>(moves.Count);
+		var points = new List<POINT>(moves.Count);
+		foreach (var (key, to) in moves)
+		{
+			var cell = At(to);
+			keys.Add(key);
+			points.Add(ToPosition(snapshot, cell));
+			if (targets.ContainsKey(key) && snapshot.ByKey.GetValueOrDefault(key) is DesktopEntry entry)
+			{
+				_movingOut[key] = (ToCell(snapshot, entry.Position), cell, DateTime.UtcNow);
+			}
+		}
+		MoveAndSettle(keys, points);
+		return true;
+	}
+
+	/// <summary>
+	/// 全部图标是否恰好从首格起逐列排满（每列排满同样多行再换列，中间没有空格），关着自动排列时「排序方式」排出来就是这样。
+	/// 是的话返回首格（屏幕物理像素）、每列行数和各图标所在的列、行；不是的话返回 null，reason 写明哪里对不上（记日志用）。
+	/// </summary>
+	static (POINT Origin, int Rows, Dictionary<string, (int Col, int Row)> Grid)? PackedGrid(DesktopSnapshot snapshot, out string reason)
+	{
+		var spacing = snapshot.Spacing;
+		var cells = snapshot.Items.Select(e => (e.Key, Cell: ToCell(snapshot, e.Position))).ToList();
+		var origin = new POINT(cells.Min(c => c.Cell.X), cells.Min(c => c.Cell.Y));
+		var grid = new Dictionary<string, (int Col, int Row)>(StringComparer.OrdinalIgnoreCase);
+		foreach (var (key, cell) in cells)
+		{
+			int dx = cell.X - origin.X;
+			int dy = cell.Y - origin.Y;
+			int col = (int)Math.Round((double)dx / spacing.X);
+			int row = (int)Math.Round((double)dy / spacing.Y);
+			if (Math.Abs(dx - col * spacing.X) > spacing.X / 8 || Math.Abs(dy - row * spacing.Y) > spacing.Y / 8)
+			{
+				reason = "有图标不在格子上";
+				return null;
+			}
+			grid.TryAdd(key, (col, row));
+		}
+		var ordered = grid.Values.OrderBy(g => g.Col).ThenBy(g => g.Row).ToList();
+		int rows = ordered.Count(g => g.Col == 0);
+		if (ordered[^1].Col == 0)
+		{
+			// 只有一列时看不出资源管理器每列排几行，按首格所在显示器的工作区算，和自动排列一样
+			var (work, _) = GetMonitorWorkArea(MonitorFromPoint(origin, MONITOR_DEFAULTTONEAREST));
+			rows = Math.Max(rows, (work.Bottom - origin.Y) / spacing.Y);
+		}
+		for (int i = 0; i < ordered.Count; i++)
+		{
+			if (ordered[i] != (i / rows, i % rows))
+			{
+				reason = $"第 {ordered[i].Col + 1} 列第 {ordered[i].Row + 1} 行的图标前面有空格或重叠";
+				return null;
+			}
+		}
+		reason = string.Empty;
+		return (origin, rows, grid);
 	}
 
 	/// <summary>

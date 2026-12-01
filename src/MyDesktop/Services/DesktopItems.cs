@@ -105,9 +105,18 @@ internal sealed class DesktopItems : IDisposable
 	}
 
 	/// <summary>
+	/// 本程序最近一次把图标位置写回资源管理器的时刻（UTC），用来分辨位置变化是不是自己造成的。
+	/// </summary>
+	public DateTime LastMoveAt { get; private set; }
+
+	/// <summary>
 	/// 把图标写回资源管理器的位置（资源管理器图标列表坐标，物理像素）。
 	/// </summary>
-	public void Move(IReadOnlyList<string> keys, IReadOnlyList<POINT> points) => _view.Move(keys, points);
+	public void Move(IReadOnlyList<string> keys, IReadOnlyList<POINT> points)
+	{
+		LastMoveAt = DateTime.UtcNow;
+		_view.Move(keys, points);
+	}
 
 	public void QueryFocused(Action<string?> callback) => _view.QueryFocused(callback);
 
