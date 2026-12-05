@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>常见问题 · MyDesktop 桌面分区</title>
+	<meta name="description" content="MyDesktop 桌面分区的安装、使用、更新和反馈常见问题。">
+	<meta name="theme-color" content="#070b18">
+	<link rel="icon" href="../favicon.ico" sizes="any">
+	<link rel="icon" href="../assets/img/app.png" type="image/png">
+	<link rel="stylesheet" href="../assets/site.css">
+	<script>document.documentElement.classList.add("js");</script>
+</head>
+<body data-root="../" data-page="faq">
+	<header class="site-header"></header>
+
+	<main class="wrap">
+		<div class="page-head">
+			<h1>常见问题</h1>
+			<p>这里没有你要找的答案？欢迎到 <a href="https://github.com/mizepeng/my-desktop/issues/new/choose">GitHub Issues</a> 提问，或者在 <a href="https://space.bilibili.com/40760541">B 站</a>留言。</p>
+		</div>
+
+		<div class="page-body">
+			<section class="faq-group">
+				<h2>安装</h2>
+				<details class="faq">
+					<summary>安装时提示「Windows 已保护你的电脑」，怎么办？</summary>
+					<div class="answer">
+						<p>点「更多信息」，再点「仍要运行」就能继续安装。</p>
+						<p>出现这个提示，是因为安装包用的是作者自己的签名证书，Windows 不认识它。以后从商店安装赞助版就不会再有这个提示。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>提示「安装程序无法创建目录」？</summary>
+					<div class="answer">
+						<p>右键安装包，选「以管理员身份运行」。仍然不行的话，先暂时放行安全软件（如 360、火绒）对安装包的拦截，再试一次。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>支持哪些系统？</summary>
+					<div class="answer">
+						<p>支持 Windows 11（64 位）。Windows 10 上可以自行安装试用，但没有经过测试，不保证兼容。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>需要另外安装 .NET 吗？</summary>
+					<div class="answer">
+						<p>不用。安装包会检查电脑上有没有 MyDesktop 需要的 .NET 10 桌面运行时，缺少时自动从微软官网下载安装，大约 60 MB。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>GitHub 下载很慢，或者打不开？</summary>
+					<div class="answer">
+						<p>GitHub 在国内有时比较慢，可以过一会儿或者换个网络再试。安装包只有两三 MB，能连上就很快。</p>
+					</div>
+				</details>
+			</section>
+
+			<section class="faq-group">
+				<h2>使用</h2>
+				<details class="faq">
+					<summary>MyDesktop 会移动我的文件吗？</summary>
+					<div class="answer">
+						<p>不会。分区只记录哪些图标归它，图标只是换个地方显示，文件始终留在桌面上；映射分区显示的也是原来那个文件夹里的文件。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>退出或卸载后，桌面会变成什么样？</summary>
+					<div class="answer">
+						<p>和原来完全一样。程序意外关闭时，桌面图标也会自动恢复。</p>
+						<p>卸载时会询问是否同时删除分区设置和备份，默认保留，重新安装后可以接着用。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>怎么卸载？</summary>
+					<div class="answer">
+						<p>在 Windows「设置 → 应用 → 已安装的应用」里找到「MyDesktop 桌面分区」，点「卸载」。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>换电脑或重装系统，分区能带走吗？</summary>
+					<div class="answer">
+						<p>可以。在 MyDesktop 设置的「备份」页点「导出当前配置」另存一份，到新电脑上装好 MyDesktop 后，在同一页用「从文件恢复」导入。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>玩游戏时想少占点资源？</summary>
+					<div class="answer">
+						<p>可以在设置里关掉硬件加速，内存占用会更少。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>速览的快捷键和别的软件冲突了？</summary>
+					<div class="answer">
+						<p>速览默认是 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>，可以在设置里改成别的组合。</p>
+					</div>
+				</details>
+			</section>
+
+			<section class="faq-group">
+				<h2>更新与反馈</h2>
+				<details class="faq">
+					<summary>怎么更新到新版本？</summary>
+					<div class="answer">
+						<p>不用手动下载。有新版本时，通知区会弹出提示；点开后在设置的「关于」页确认，MyDesktop 会自动下载、核对安装包签名、安装并重新启动。托盘菜单里的「检查更新…」可以随时手动检查。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>遇到问题，怎么反馈？</summary>
+					<div class="answer">
+						<p>到 <a href="https://github.com/mizepeng/my-desktop/issues/new/choose">GitHub Issues</a> 提交，或者在 <a href="https://space.bilibili.com/40760541">B 站</a>评论、私信。</p>
+						<p>报告问题时附上数据目录里的 <code>app.log</code>，更容易查清原因。数据目录在 MyDesktop 设置的「关于 → 配置与日志目录」里能打开。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>想要一个新功能？</summary>
+					<div class="answer">
+						<p>欢迎提 Issue 或在 B 站留言。好的想法采纳后由作者实现，提出建议的用户会写进<a href="../thanks/">致谢名单</a>。</p>
+					</div>
+				</details>
+			</section>
+
+			<section class="faq-group">
+				<h2>关于 MyDesktop</h2>
+				<details class="faq">
+					<summary>免费版和赞助版有什么区别？</summary>
+					<div class="answer">
+						<p>功能完全一样，同一天更新。赞助版在商店里购买，由商店负责安装和更新，安装时没有安全提示，「关于」页还有一份专属的感谢特效。买赞助版，是在支持作者继续把 MyDesktop 做下去。详见<a href="../#download">下载</a>。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>MyDesktop 是开源的吗？</summary>
+					<div class="answer">
+						<p>不是。源代码公开在 GitHub 上只是为了方便查看，不接受代码贡献（Pull Request）。代码的版权归作者所有，未经许可不得复制、修改或再分发。</p>
+					</div>
+				</details>
+				<details class="faq">
+					<summary>会收集我的数据吗？</summary>
+					<div class="answer">
+						<p>不会。MyDesktop 不收集、不上传任何个人数据，只在检查和下载更新时访问 GitHub。详见<a href="../privacy/">隐私说明</a>。</p>
+					</div>
+				</details>
+			</section>
+		</div>
+	</main>
+
+	<footer class="site-footer"></footer>
+	<script src="../assets/site.js" defer></script>
+</body>
+</html>
