@@ -17,8 +17,6 @@ const SITE = {
 	domesticDownload: "",
 	// 赞助版的微软商店页面
 	msStore: "",
-	// 赞助版的 Steam 商店页面
-	steam: "",
 };
 
 const ROOT = document.body.dataset.root || "./";
@@ -203,7 +201,6 @@ function applyConfigLinks() {
 	const links = {
 		domestic: SITE.domesticDownload,
 		msstore: SITE.msStore,
-		steam: SITE.steam,
 		intro: SITE.introVideo,
 	};
 	document.querySelectorAll("[data-cfg]").forEach(el => {
