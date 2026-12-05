@@ -233,7 +233,9 @@ begin
 	Result := '';
 end;
 
-// 卸载完成后询问是否一并删除分区设置、日志和备份，默认保留（重新安装后可以接着用）；静默卸载时一律保留
+// 卸载完成后询问是否一并删除分区设置、日志和备份，默认保留（重新安装后可以接着用）；静默卸载时一律保留。
+// TaskDialogMsgBox 的 Buttons 只认 MB_YESNO 等基本取值，叠加 MB_DEFBUTTON2 会报「Invalid Buttons」；
+// 任务对话框默认选中第一个按钮，所以「保留」放在前面（IDYES），选「删除」（IDNO）才删
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
 	DataDir: String;
@@ -243,6 +245,6 @@ begin
 	DataDir := ExpandConstant('{userappdata}\MyDesktop');
 	if DirExists(DataDir) and not UninstallSilent
 			and (TaskDialogMsgBox('是否同时删除 MyDesktop 的分区设置、日志和备份？', '保留的话，重新安装后分区可以接着使用。',
-				mbConfirmation, MB_YESNO or MB_DEFBUTTON2, ['删除', '保留'], 0) = IDYES) then
+				mbConfirmation, MB_YESNO, ['保留', '删除'], 0) = IDNO) then
 		DelTree(DataDir, True, True, True);
 end;

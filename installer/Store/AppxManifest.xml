@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	商店版（赞助版）主包清单，由 installer\Build-StorePackage.ps1 打成 MSIX：脚本把 Identity 的 Version 改成程序版本，
+	打开机自启方案 B 的包时删掉启动任务一节。包标识（Identity 的 Name、Publisher）上架时换成商店分配的值；本机旁加载测试用 CN=MyDesktop 证书签名。
+	右键菜单扩展（COM 服务、fileExplorerContextMenus）与免费版的 src\MyDesktop\ShellExtension\AppxManifest.xml 相同，CLSID 保持一致。
+-->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+		xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+		xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+		xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+		xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+		xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+		xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+		xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+		xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+		xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+		IgnorableNamespaces="uap uap3 uap10 desktop desktop4 desktop5 desktop6 com rescap">
+	<Identity Name="MyDesktop" Publisher="CN=MyDesktop" Version="0.0.0.0" ProcessorArchitecture="x64" />
+	<Properties>
+		<DisplayName>MyDesktop 桌面分区</DisplayName>
+		<PublisherDisplayName>MyDesktop</PublisherDisplayName>
+		<Logo>Assets\logo.png</Logo>
+		<!-- 和免费版共用 %APPDATA%\MyDesktop 的配置：关掉 AppData 与 HKCU 的写入虚拟化，写到真实位置（需要 unvirtualizedResources） -->
+		<desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+		<desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+	</Properties>
+	<Resources>
+		<Resource Language="zh-CN" />
+	</Resources>
+	<Dependencies>
+		<TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26300.0" />
+	</Dependencies>
+	<Capabilities>
+		<rescap:Capability Name="runFullTrust" />
+		<rescap:Capability Name="unvirtualizedResources" />
+	</Capabilities>
+	<Applications>
+		<Application Id="MyDesktop" Executable="MyDesktop.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="packagedClassicApp">
+			<uap:VisualElements DisplayName="MyDesktop 桌面分区" Description="Windows 11 桌面分区整理工具" BackgroundColor="transparent"
+					Square150x150Logo="Assets\logo.png" Square44x44Logo="Assets\logo.png" />
+			<Extensions>
+				<!-- 应用别名：开机自启的计划任务（方案 B）经 %LOCALAPPDATA%\Microsoft\WindowsApps\MyDesktop.exe 启动，商店更新换了安装目录也不失效 -->
+				<uap3:Extension Category="windows.appExecutionAlias">
+					<uap3:AppExecutionAlias>
+						<desktop:ExecutionAlias Alias="MyDesktop.exe" />
+					</uap3:AppExecutionAlias>
+				</uap3:Extension>
+				<!-- 开机自启方案 A（备用）：清单里的启动任务，第一次运行后即开启，用户可在任务管理器「启动应用」里关掉。
+					资源管理器把它排在所有 Run 项之后启动，实测开机后约 50 秒才接管，所以默认打包时脚本删掉这一节，程序据此改用计划任务跳板（方案 B，见 Core/AutoStart）；
+					上架审核不接受计划任务时用 Build-StorePackage.ps1 -AutoStart StartupTask 保留它 -->
+				<desktop:Extension Category="windows.startupTask" uap10:Parameters="--autostart">
+					<desktop:StartupTask TaskId="MyDesktopStartup" Enabled="true" DisplayName="MyDesktop 桌面分区" />
+				</desktop:Extension>
+				<com:Extension Category="windows.comServer">
+					<com:ComServer>
+						<com:ExeServer Executable="MyDesktop.exe" Arguments="--shell-extension" DisplayName="MyDesktop 桌面右键菜单">
+							<com:Class Id="54873389-EF3D-41F1-8659-877D58CE2CBD" DisplayName="MyDesktop 桌面右键菜单" />
+							<com:Class Id="8E0A5C1D-3B7F-4C29-9D61-2F4A7B8C5E13" DisplayName="MyDesktop 文件夹右键菜单" />
+						</com:ExeServer>
+					</com:ComServer>
+				</com:Extension>
+				<!-- 桌面空白处属于目录背景；文件夹空白处右键时由 DesktopMenuServer 隐藏菜单项 -->
+				<desktop4:Extension Category="windows.fileExplorerContextMenus">
+					<desktop4:FileExplorerContextMenus>
+						<desktop5:ItemType Type="Directory\Background">
+							<desktop5:Verb Id="MyDesktop" Clsid="54873389-EF3D-41F1-8659-877D58CE2CBD" />
+						</desktop5:ItemType>
+						<!-- 文件夹右键「MyDesktop」子菜单，只登记一个命令（原因见免费版的扩展包清单） -->
+						<desktop5:ItemType Type="Directory">
+							<desktop5:Verb Id="MyDesktopMapFolder" Clsid="8E0A5C1D-3B7F-4C29-9D61-2F4A7B8C5E13" />
+						</desktop5:ItemType>
+					</desktop4:FileExplorerContextMenus>
+				</desktop4:Extension>
+			</Extensions>
+		</Application>
+	</Applications>
+</Package>

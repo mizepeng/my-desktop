@@ -18,6 +18,8 @@ namespace MyDesktop.Core;
 /// 所以跳板超时或失败时也绝不自己运行主程序，只提示用户。
 /// 创建计划任务失败时退回 Run 项（主程序 --autostart）并记日志。两者只留一个，免得开机启动两次（单实例互斥体也会挡住第二个）。
 /// 程序启动时迁移：Run 项换成计划任务（任务管理器里禁用了的保持原样），1.0.9 直接启动主程序的旧任务换成跳板。
+/// 商店版（StoreEdition）默认用另一个名字的计划任务跳板经应用别名启动（方案 B），不用 Run 项，实测开机后约 25 秒接管完成；
+/// 包里声明了启动任务时改用它（方案 A，PackagedStartupTask，备用）：资源管理器把它排在所有 Run 项之后，实测约 50 秒（2026-12）。
 /// </summary>
 internal static class AutoStart
 {
@@ -31,6 +33,11 @@ internal static class AutoStart
 	/// 计划任务名的前缀，每个用户一个任务；卸载程序按这个前缀删除全部用户的任务。
 	/// </summary>
 	const string TaskPrefix = "MyDesktop 开机启动";
+
+	/// <summary>
+	/// 商店版的计划任务名前缀：不能以 TaskPrefix 开头，否则卸载免费版时会被一并删掉。
+	/// </summary>
+	const string StoreTaskPrefix = "MyDesktop 赞助版开机启动";
 
 	// ITaskFolder.RegisterTask 的 TASK_CREATE_OR_UPDATE 与 TASK_LOGON_INTERACTIVE_TOKEN
 	const int CreateOrUpdate = 6;
@@ -48,7 +55,34 @@ internal static class AutoStart
 
 	static string ExePath => Environment.ProcessPath ?? throw new InvalidOperationException("取不到当前程序的路径");
 
-	static string TaskName => $"{TaskPrefix}（{Environment.UserName}）";
+	/// <summary>
+	/// 从包外启动本程序用的路径：商店版的安装目录带版本号、更新后就换了，用应用别名。
+	/// </summary>
+	static string LaunchPath => StoreEdition.IsStore ? StoreEdition.AliasPath : ExePath;
+
+	static string TaskName => $"{(StoreEdition.IsStore ? StoreTaskPrefix : TaskPrefix)}（{Environment.UserName}）";
+
+	/// <summary>
+	/// 免费版给本用户建的计划任务名，商店版据此沿用免费版的开机自启设置（RememberFreeEdition）。
+	/// </summary>
+	static string FreeTaskName => $"{TaskPrefix}（{Environment.UserName}）";
+
+	/// <summary>
+	/// 商店版（方案 B）本次启动是第一次运行、没有可沿用的设置，默认开启了开机自启：欢迎语或通知里要告诉用户怎么关掉。
+	/// </summary>
+	public static bool StoreEnabledByDefault { get; private set; }
+
+	/// <summary>
+	/// 商店版的开机自启方案：包里声明了启动任务时为 true（方案 A），否则用计划任务跳板（方案 B）。
+	/// </summary>
+	static bool UsesStartupTask => _usesStartupTask ??= PackagedStartupTask.IsDeclared();
+
+	static bool? _usesStartupTask;
+
+	/// <summary>
+	/// 商店版（方案 B）记下用户要不要开机自启，任务被删掉时据此重建；放在包的本地数据目录，卸载商店版时随之删除。
+	/// </summary>
+	static string StoreIntentPath => Path.Combine(StoreEdition.LocalStateDir, "autostart.txt");
 
 	/// <summary>
 	/// 本用户的计划任务（启动的是当前这个程序的才算）。
@@ -58,6 +92,10 @@ internal static class AutoStart
 	public static bool IsEnabled()
 	{
 		Migrate();
+		if (StoreEdition.IsStore)
+		{
+			return StoreIsEnabled();
+		}
 		TaskInfo? task;
 		try
 		{
@@ -75,6 +113,11 @@ internal static class AutoStart
 	public static void SetEnabled(bool enabled)
 	{
 		Migrate();
+		if (StoreEdition.IsStore)
+		{
+			StoreSetEnabled(enabled);
+			return;
+		}
 		if (!enabled)
 		{
 			// 先删 Run 项：任务计划程序出错时至少 Run 项已经删了，错误照常报给用户
@@ -113,6 +156,11 @@ internal static class AutoStart
 			return;
 		}
 		_migrationAttempted = true;
+		if (StoreEdition.IsStore)
+		{
+			StoreMigrate();
+			return;
+		}
 		try
 		{
 			var task = ReadTask();
@@ -190,7 +238,7 @@ internal static class AutoStart
 			{
 				try
 				{
-					ExplorerShell.Open(ExePath, arguments, Path.GetDirectoryName(ExePath)!);
+					ExplorerShell.Open(LaunchPath, arguments, Path.GetDirectoryName(ExePath)!);
 					Log.Info($"开机跳板：资源管理器的桌面就绪（距跳板启动 {clock.Elapsed.TotalSeconds:0.00} 秒），已交给它启动 MyDesktop {arguments}");
 					return null;
 				}
@@ -211,6 +259,177 @@ internal static class AutoStart
 			}
 			Thread.Sleep(250);
 		}
+	}
+
+	static bool StoreIsEnabled()
+	{
+		if (UsesStartupTask)
+		{
+			return PackagedStartupTask.GetState() is PackagedStartupTask.TaskState.Enabled or PackagedStartupTask.TaskState.EnabledByPolicy;
+		}
+		try
+		{
+			return ReadTask() is { Enabled: true };
+		}
+		catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException)
+		{
+			Log.Warn("开机自启：读取商店版的登录计划任务失败", ex);
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// 商店版开关开机自启。不退回 Run 项：失败照实报给用户。
+	/// </summary>
+	static void StoreSetEnabled(bool enabled)
+	{
+		if (UsesStartupTask)
+		{
+			if (!enabled)
+			{
+				PackagedStartupTask.Disable();
+				Log.Info("开机自启：已关闭清单启动任务");
+				return;
+			}
+			var state = PackagedStartupTask.RequestEnable();
+			Log.Info($"开机自启：请求开启清单启动任务，结果 {state}");
+			var problem = state switch
+			{
+				PackagedStartupTask.TaskState.Enabled or PackagedStartupTask.TaskState.EnabledByPolicy => null,
+				PackagedStartupTask.TaskState.DisabledByUser => "已在任务管理器的「启动应用」里被关掉，只能在那里重新启用 MyDesktop",
+				PackagedStartupTask.TaskState.DisabledByPolicy => "被组策略禁止",
+				PackagedStartupTask.TaskState.Disabled => "系统没有开启启动任务",
+			};
+			if (problem != null)
+			{
+				throw new InvalidOperationException(problem);
+			}
+			return;
+		}
+		if (enabled)
+		{
+			RegisterTask(LauncherArgument + DataArguments(), true);
+			WriteStoreIntent(true);
+			Log.Info("开机自启：已创建商店版的登录计划任务（跳板，经应用别名启动）");
+		}
+		else
+		{
+			WriteStoreIntent(false);
+			DeleteTask();
+			Log.Info("开机自启：已删除商店版的登录计划任务");
+		}
+	}
+
+	/// <summary>
+	/// 商店版启动时检查开机自启。方案 A：删掉之前装方案 B 的包留下的计划任务。
+	/// 方案 B：记着要开、任务却没了时重建，包括刚卸载了免费版、沿用它的开启设置（RememberFreeEdition），和任务被手动删除或被清理；
+	/// 没有记录（第一次运行，且没见过免费版）时默认开启，和免费版安装时默认勾选一样，由 StoreEnabledByDefault 告诉用户怎么关掉。
+	/// </summary>
+	static void StoreMigrate()
+	{
+		try
+		{
+			if (UsesStartupTask)
+			{
+				if (ReadTask() != null)
+				{
+					DeleteTask();
+					Log.Info("开机自启：已改用清单启动任务，删掉了计划任务跳板");
+				}
+				Log.Info($"开机自启：清单启动任务的状态 {PackagedStartupTask.GetState()}");
+				return;
+			}
+			var intent = ReadStoreIntent();
+			if (intent == null)
+			{
+				RegisterTask(LauncherArgument + DataArguments(), true);
+				WriteStoreIntent(true);
+				StoreEnabledByDefault = true;
+				Log.Info("开机自启：商店版第一次运行，没有可沿用的免费版设置，默认开启（计划任务跳板）");
+				return;
+			}
+			if (intent == true && ReadTask() == null)
+			{
+				RegisterTask(LauncherArgument + DataArguments(), true);
+				Log.Info("开机自启：设置为开启（或沿用了免费版的开启设置），计划任务不在，已建立");
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("开机自启：检查商店版的开机自启失败，下次启动再试", ex);
+		}
+	}
+
+	/// <summary>
+	/// 商店版检测到免费版还装着时调用（StoreEdition.EnsureFreeEditionRemoved）：记下免费版开没开开机自启，
+	/// 卸载免费版（会删掉它的计划任务）、重新打开商店版后，StoreMigrate 照此设置，不另作主张。每次检测到都重记，以最后一次看到的为准。
+	/// 免费版开着指计划任务启用着，或退回的 Run 项在、没在任务管理器里被禁用（同免费版的 IsEnabled）。
+	/// 方案 A 的启动任务由 Windows 管开关，不沿用。读不出来时不记，按第一次运行处理（默认开启并告诉用户）。
+	/// </summary>
+	public static void RememberFreeEdition()
+	{
+		if (UsesStartupTask)
+		{
+			Log.Info("开机自启：用的是清单启动任务，不沿用免费版的设置");
+			return;
+		}
+		try
+		{
+			bool taskEnabled = UseTaskFolder(folder =>
+			{
+				dynamic task;
+				try
+				{
+					task = folder.GetTask(FreeTaskName);
+				}
+				catch (Exception ex) when (ex.HResult == TaskNotFound)
+				{
+					return false;
+				}
+				try
+				{
+					return (bool)task.Enabled;
+				}
+				finally
+				{
+					Marshal.ReleaseComObject(task);
+				}
+			});
+			bool runEnabled;
+			using (var key = Registry.CurrentUser.OpenSubKey(RunKey))
+			{
+				runEnabled = key?.GetValue(ValueName) != null && IsRunApproved();
+			}
+			WriteStoreIntent(taskEnabled || runEnabled);
+			Log.Info($"开机自启：记下免费版的设置（计划任务{(taskEnabled ? "启用" : "未启用或没有")}，Run 项{(runEnabled ? "启用" : "未启用或没有")}），卸载免费版后照此设置");
+		}
+		catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException or IOException)
+		{
+			Log.Warn("开机自启：读取免费版的开机自启设置失败，不沿用，按第一次运行处理", ex);
+		}
+	}
+
+	/// <summary>
+	/// 商店版（方案 B）记下的开机自启设置；还没记过（第一次运行，或重装过商店版）时返回 null。
+	/// </summary>
+	static bool? ReadStoreIntent()
+	{
+		if (!File.Exists(StoreIntentPath))
+		{
+			return null;
+		}
+		return File.ReadAllText(StoreIntentPath).Trim() switch
+		{
+			"1" => true,
+			"0" => false,
+			var text => throw new InvalidDataException($"开机自启设置文件的内容不对：{text}"),
+		};
+	}
+
+	static void WriteStoreIntent(bool enabled)
+	{
+		Directory.CreateDirectory(StoreEdition.LocalStateDir);
+		File.WriteAllText(StoreIntentPath, enabled ? "1" : "0");
 	}
 
 	/// <summary>
@@ -335,7 +554,7 @@ internal static class AutoStart
 			{
 				var xml = XDocument.Parse((string)task.Xml);
 				var action = xml.Root?.Element(TaskNs + "Actions")?.Element(TaskNs + "Exec");
-				if (!string.Equals((string?)action?.Element(TaskNs + "Command"), ExePath, StringComparison.OrdinalIgnoreCase))
+				if (!string.Equals((string?)action?.Element(TaskNs + "Command"), LaunchPath, StringComparison.OrdinalIgnoreCase))
 				{
 					return null;
 				}
@@ -390,7 +609,7 @@ internal static class AutoStart
 				  </Settings>
 				  <Actions Context="Author">
 				    <Exec>
-				      <Command>{SecurityElement.Escape(ExePath)}</Command>
+				      <Command>{SecurityElement.Escape(LaunchPath)}</Command>
 				      <Arguments>{SecurityElement.Escape(arguments)}</Arguments>
 				    </Exec>
 				  </Actions>
