@@ -273,6 +273,11 @@ internal partial class FenceWindow : Window
 
 		public bool IsPasswordLocked => window.Model.PasswordLocked;
 
+		/// <summary>
+		/// 隐私模式下这个标签的标题要打码：按标签所属分区的区域，不按显示着标签条的那个分区。
+		/// </summary>
+		public bool TitleObscured => Privacy.Current.For(Privacy.AreaOf(window.Model)).Titles;
+
 		public string LockGlyph => window.IsLockedAway ? "\uE72E" : "\uE785";
 
 		public string LockToolTip => window.IsLockedAway ? "验证后显示内容" : "立即锁上";
@@ -286,6 +291,8 @@ internal partial class FenceWindow : Window
 			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LockGlyph)));
 			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LockToolTip)));
 		}
+
+		public void NotifyPrivacyChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TitleObscured)));
 	}
 
 	public FenceSettings Model { get; }
@@ -2673,9 +2680,17 @@ internal partial class FenceWindow : Window
 	void ApplyPrivacy()
 	{
 		var state = Privacy.Current;
-		Privacy.Apply(this, state, false);
-		// 标签不跟着整个标题栏露出，只露出鼠标指着的那个（模板里的触发器）
-		Privacy.SetTitlesHidden(TabStrip, state.Titles);
+		Privacy.Apply(this, state, Privacy.AreaOf(Model), false);
+		// 标签不跟着整个标题栏露出，只露出鼠标指着的那个；每个标签按它所属分区的区域打码。都由模板里的触发器设，
+		// 这里只断开从标题栏继承来的值，不给标签写本地值（本地值会盖过鼠标指着时露出的触发器）
+		Privacy.SetTitlesHidden(TabStrip, false);
+		if (TabStrip.ItemsSource is List<FenceTab> tabs)
+		{
+			foreach (var tab in tabs)
+			{
+				tab.NotifyPrivacyChanged();
+			}
+		}
 		if (state.RevealOnHover && _titleRevealed)
 		{
 			Privacy.SetTitlesHidden(TitleBar, false);

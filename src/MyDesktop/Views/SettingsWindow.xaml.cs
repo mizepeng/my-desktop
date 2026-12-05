@@ -84,6 +84,10 @@ internal partial class SettingsWindow : Window
 		BlockComboBoxWheel();
 		_restartReasons = manager.RestartReasons();
 		Loaded += (_, _) => _ = RefreshPreviewToolsAsync();
+		// 关掉设置窗口只退订，下载照常进行
+		manager.Updater.StateChanged += RenderUpdate;
+		Closed += (_, _) => manager.Updater.StateChanged -= RenderUpdate;
+		RenderUpdate();
 	}
 
 	/// <summary>
@@ -431,9 +435,18 @@ internal partial class SettingsWindow : Window
 	void LoadPrivacy()
 	{
 		PrivacyModeBox.IsChecked = Settings.PrivacyMode;
-		PrivacyIconsBox.IsChecked = Settings.PrivacyIcons;
-		PrivacyNamesBox.IsChecked = Settings.PrivacyNames;
-		PrivacyTitlesBox.IsChecked = Settings.PrivacyTitles;
+		foreach (var area in Enum.GetValues<PrivacyArea>())
+		{
+			var content = Settings.PrivacyAreas.For(area);
+			var (icons, names, titles) = PrivacyBoxes(area);
+			icons.IsChecked = content.Icons;
+			names.IsChecked = content.Names;
+			if (titles != null)
+			{
+				titles.IsChecked = content.Titles;
+			}
+		}
+		UpdatePrivacyNothingHint();
 		PrivacyRevealBox.ItemsSource = Enum.GetValues<PrivacyReveal>().Select(r => r.DisplayName()).ToList();
 		PrivacyRevealBox.SelectedIndex = (int)Settings.PrivacyReveal;
 		PrivacyHotkeyBox.Text = PrivacyHotkeyText();
@@ -600,12 +613,41 @@ internal partial class SettingsWindow : Window
 		{
 			return;
 		}
-		Settings.PrivacyIcons = PrivacyIconsBox.IsChecked == true;
-		Settings.PrivacyNames = PrivacyNamesBox.IsChecked == true;
-		Settings.PrivacyTitles = PrivacyTitlesBox.IsChecked == true;
+		foreach (var area in Enum.GetValues<PrivacyArea>())
+		{
+			var content = Settings.PrivacyAreas.For(area);
+			var (icons, names, titles) = PrivacyBoxes(area);
+			content.Icons = icons.IsChecked == true;
+			content.Names = names.IsChecked == true;
+			content.Titles = titles?.IsChecked == true;
+		}
+		UpdatePrivacyNothingHint();
 		Settings.PrivacyReveal = (PrivacyReveal)PrivacyRevealBox.SelectedIndex;
 		_manager.SaveSoon();
 		_manager.ApplyPrivacy();
+	}
+
+	/// <summary>
+	/// 隐私模式页上一个区域那张卡片的勾选框；桌面图标没有分区标题，Titles 为 null。
+	/// </summary>
+	(CheckBox Icons, CheckBox Names, CheckBox? Titles) PrivacyBoxes(PrivacyArea area)
+	{
+		return area switch
+		{
+			PrivacyArea.DesktopIcons => (PrivacyDesktopIconsIconsBox, PrivacyDesktopIconsNamesBox, null),
+			PrivacyArea.DesktopFences => (PrivacyDesktopFencesIconsBox, PrivacyDesktopFencesNamesBox, PrivacyDesktopFencesTitlesBox),
+			PrivacyArea.PortalFences => (PrivacyPortalFencesIconsBox, PrivacyPortalFencesNamesBox, PrivacyPortalFencesTitlesBox),
+			PrivacyArea.SmartFences => (PrivacySmartFencesIconsBox, PrivacySmartFencesNamesBox, PrivacySmartFencesTitlesBox),
+		};
+	}
+
+	/// <summary>
+	/// 四个区域一项都没勾时提示打开隐私模式也不会打码。
+	/// </summary>
+	void UpdatePrivacyNothingHint()
+	{
+		bool any = Enum.GetValues<PrivacyArea>().Any(area => Settings.PrivacyAreas.For(area) is { } content && (content.Icons || content.Names || content.Titles));
+		PrivacyNothingHint.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
 	}
 
 	string PrivacyHotkeyText() => string.IsNullOrEmpty(Settings.PrivacyHotkey) ? "未设置" : Settings.PrivacyHotkey;
@@ -1263,10 +1305,9 @@ internal partial class SettingsWindow : Window
 				}
 				break;
 			case "隐私模式":
-				Settings.PrivacyIcons = defaults.PrivacyIcons;
+				// 还原成新装的默认值（桌面图标不打码、三种分区全打码），不是升级前的旧设置
+				Settings.PrivacyAreas = defaults.PrivacyAreas;
 				Settings.PrivacyBlurLevel = defaults.PrivacyBlurLevel;
-				Settings.PrivacyNames = defaults.PrivacyNames;
-				Settings.PrivacyTitles = defaults.PrivacyTitles;
 				Settings.PrivacyReveal = defaults.PrivacyReveal;
 				Settings.PrivacyHotkey = defaults.PrivacyHotkey;
 				Settings.FenceRelockSeconds = defaults.FenceRelockSeconds;
@@ -1575,6 +1616,108 @@ internal partial class SettingsWindow : Window
 	void OpenDataDir_Click(object sender, RoutedEventArgs e) => OpenInExplorer(AppPaths.DataDir);
 
 	void CheckUpdate_Click(object sender, RoutedEventArgs e) => _ = _manager.Updater.CheckAsync(true);
+
+	void InstallUpdate_Click(object sender, RoutedEventArgs e) => _ = _manager.Updater.InstallAsync();
+
+	void SkipUpdate_Click(object sender, RoutedEventArgs e) => _manager.Updater.Skip();
+
+	void CancelUpdate_Click(object sender, RoutedEventArgs e) => _manager.Updater.CancelDownload();
+
+	void OpenReleasesPage_Click(object sender, RoutedEventArgs e) => Updater.OpenReleasesPage();
+
+	void OpenReleaseNotes_Click(object sender, RoutedEventArgs e)
+	{
+		if (_manager.Updater.Latest is { } release)
+		{
+			Updater.OpenPage(release);
+		}
+	}
+
+	/// <summary>
+	/// 切到导航里叫这个名字的页（托盘「检查更新…」、更新通知打开「关于」页）。
+	/// </summary>
+	public void ShowPage(string page)
+	{
+		var item = NavList.Items.OfType<ListBoxItem>().FirstOrDefault(i => (string)i.Content == page)
+				?? throw new ArgumentException($"设置里没有「{page}」这一页", nameof(page));
+		item.IsSelected = true;
+		item.BringIntoView();
+	}
+
+	// 「关于」页更新内容区当前显示的是哪个版本的说明，没变就不重排
+	Updater.Release? _shownNotes;
+
+	/// <summary>
+	/// 按 Updater 的状态刷新「关于」页的更新区域；设置窗口开着时每次状态变化都调用，重新打开时按当前状态显示（下载照常在后台进行）。
+	/// </summary>
+	void RenderUpdate()
+	{
+		var updater = _manager.Updater;
+		var status = updater.Status;
+		bool checking = status == UpdateStatus.Checking;
+		UpdateCheckingBar.IsIndeterminate = checking;
+		UpdateCheckingBar.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
+		CheckUpdateButton.IsEnabled = status is not (UpdateStatus.Checking or UpdateStatus.Downloading or UpdateStatus.Verifying or UpdateStatus.Installing);
+		UpdateStatusRun.Text = status switch
+		{
+			UpdateStatus.Idle => updater.Message ?? LastCheckText(),
+			UpdateStatus.Checking => "正在检查…",
+			UpdateStatus.UpToDate => $"已是最新版本 {Updater.CurrentVersion.ToString(3)}",
+			UpdateStatus.Available => updater.Message ?? $"发现新版本 {updater.Latest?.Version.ToString(3)}",
+			UpdateStatus.Downloading => $"正在下载 {updater.Latest?.Version.ToString(3)}",
+			UpdateStatus.Verifying => "正在核对安装包的签名…",
+			UpdateStatus.Installing => updater.Message ?? "正在启动安装程序…",
+			UpdateStatus.Failed => $"{updater.Message} ",
+		};
+		UpdateReleasesLink.Inlines.Clear();
+		if (status == UpdateStatus.Failed)
+		{
+			UpdateReleasesLink.Inlines.Add("打开发行版页面");
+		}
+		var release = updater.Latest;
+		UpdateAvailableCard.Visibility = release != null ? Visibility.Visible : Visibility.Collapsed;
+		if (release == null)
+		{
+			_shownNotes = null;
+			return;
+		}
+		UpdateVersionText.Text = $"MyDesktop {release.Version.ToString(3)}（当前版本 {Updater.CurrentVersion.ToString(3)}）";
+		if (release != _shownNotes)
+		{
+			_shownNotes = release;
+			MessageDialog.FillMessage(UpdateNotesPanel, release.Notes ?? string.Empty);
+			UpdateNotesScroll.ScrollToTop();
+		}
+		UpdateNotesScroll.Visibility = string.IsNullOrEmpty(release.Notes) ? Visibility.Collapsed : Visibility.Visible;
+		UpdateNotesMissing.Visibility = release.Notes == null ? Visibility.Visible : Visibility.Collapsed;
+		bool waiting = status is UpdateStatus.Available or UpdateStatus.Failed;
+		UpdateActions.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
+		UpdateProgressPanel.Visibility = waiting ? Visibility.Collapsed : Visibility.Visible;
+		bool downloading = status == UpdateStatus.Downloading;
+		CancelUpdateButton.Visibility = downloading ? Visibility.Visible : Visibility.Collapsed;
+		// 校验、启动安装只要一会儿，进度条停在满格
+		UpdateProgressBar.Value = downloading ? updater.Progress : 1;
+		double total = release.AssetSize / 1048576.0;
+		UpdateProgressText.Text = downloading ? $"{total * updater.Progress:0.0} / {total:0.0} MB" : status == UpdateStatus.Verifying ? "下载完成" : string.Empty;
+	}
+
+	/// <summary>
+	/// 空闲时显示上次检查的时间：今天、昨天只写时刻，更早的写日期。
+	/// </summary>
+	string LastCheckText()
+	{
+		if (Settings.LastUpdateCheck is not DateTime last)
+		{
+			return "尚未检查";
+		}
+		var day = (DateTime.Today - last.Date).Days switch
+		{
+			0 => "今天",
+			1 => "昨天",
+			_ => last.Year == DateTime.Today.Year ? $"{last.Month} 月 {last.Day} 日" : $"{last.Year} 年 {last.Month} 月 {last.Day} 日",
+		};
+		return $"上次检查：{day} {last:HH:mm}";
+	}
 
 	/// <summary>
 	/// 填充「致谢」页和关于页的「感谢 N 位用户」链接；名单读不出来时记日志，两处都显示读取失败，不显示空名单。

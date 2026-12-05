@@ -49,6 +49,16 @@
 				</Setter.Value>
 			</Setter>
 			<Style.Triggers>
+				<!-- 隐私模式：每行按来源区域打码（桌面分区或桌面图标），要排在下面露出的触发器之前，露出的才能盖过它；不写本地值 -->
+				<DataTrigger Binding="{Binding IconsObscured}" Value="True">
+					<Setter Property="local:Privacy.IconsHidden" Value="True" />
+				</DataTrigger>
+				<DataTrigger Binding="{Binding NamesObscured}" Value="True">
+					<Setter Property="local:Privacy.NamesHidden" Value="True" />
+				</DataTrigger>
+				<DataTrigger Binding="{Binding TitlesObscured}" Value="True">
+					<Setter Property="local:Privacy.TitlesHidden" Value="True" />
+				</DataTrigger>
 				<!-- 隐私模式：鼠标指着的、方向键选中的那一行露出（露出时机选了「鼠标指着时露出」才有 RevealOnHover） -->
 				<MultiTrigger>
 					<MultiTrigger.Conditions>

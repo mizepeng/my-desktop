@@ -14,10 +14,44 @@ using MyDesktop.Views;
 namespace MyDesktop.Services;
 
 /// <summary>
-/// 自动更新：从 GitHub 发行版查询最新版本，提示后下载安装包，核对签名后静默安装。
+/// 更新的状态，设置「关于」页按它显示。
+/// </summary>
+internal enum UpdateStatus
+{
+	/// <summary>
+	/// 没在检查：显示上次检查的时间（跳过某个版本后另有提示）。
+	/// </summary>
+	Idle,
+	/// <summary>
+	/// 手动检查中（后台的自动检查不显示这个状态）。
+	/// </summary>
+	Checking,
+	UpToDate,
+	/// <summary>
+	/// 有新版本，等用户点「立即更新」或「跳过此版本」。
+	/// </summary>
+	Available,
+	Downloading,
+	/// <summary>
+	/// 下载完了，正在核对签名。
+	/// </summary>
+	Verifying,
+	/// <summary>
+	/// 已启动安装程序（或正在等系统的管理员确认），安装程序会让本程序退出。
+	/// </summary>
+	Installing,
+	/// <summary>
+	/// 检查、下载、校验或启动安装失败；Latest 不为空时是下载这一版时失败的，可以再点「立即更新」重试。
+	/// </summary>
+	Failed,
+}
+
+/// <summary>
+/// 自动更新：从 GitHub 发行版查询最新版本，下载安装包，核对签名后静默安装。
 /// 安装程序会先让正在运行的本程序正常退出，装完再以原来的用户身份重新启动它（安装包参数 /autoupdate=1）。
 /// 启动约 1 分钟后检查一次，之后每天一次；也可以在托盘菜单和设置里手动检查。
-/// 自动检查发现新版本时只在通知区提示，用户点了通知才弹出更新对话框，不打断正在做的事；手动检查直接弹对话框。
+/// 不弹对话框：随程序一直存活，维护检查和下载的状态（Status 等），设置「关于」页订阅 StateChanged 显示；关掉设置窗口只是退订，下载照常进行。
+/// 自动检查发现新版本时只在通知区提示，点通知和托盘「检查更新…」都是打开「关于」页并手动检查一次。
 /// </summary>
 internal sealed class Updater
 {
@@ -47,13 +81,20 @@ internal sealed class Updater
 
 	readonly FenceManager _manager;
 	readonly DispatcherTimer _timer;
-	bool _busy;
-	bool _prompting;
+	// 正在进行的手动、自动检查：连点手动检查合并成一次，手动检查遇到后台检查时等它结束再按手动的策略查一次
+	Task _manualCheck = Task.CompletedTask;
+	Task _autoCheck = Task.CompletedTask;
+	// 显示着的新版本是不是手动检查得到的：后台检查的结果在点「立即更新」时先按手动策略重查一次再下载
+	bool _releaseFromManual;
+	CancellationTokenSource? _downloadCancel;
 
 	/// <summary>
 	/// 一个发行版。Notes 为 null 表示这次取不到发行说明（更新日志和 GitHub 接口都没读到），不同于发行说明本身为空。
 	/// </summary>
-	sealed record Release(Version Version, string Tag, string? Notes, string AssetName, string AssetUrl, long AssetSize);
+	public sealed record Release(Version Version, string Tag, string? Notes, string AssetName, string AssetUrl, long AssetSize)
+	{
+		public string PageUrl => $"https://github.com{TagPathPrefix}{Tag}";
+	}
 
 	public Updater(FenceManager manager)
 	{
@@ -64,7 +105,7 @@ internal sealed class Updater
 			// 每次启动 1 分钟后都检查一次；之后每小时看一次距上次检查是否已满一天
 			bool startup = _timer.Interval == StartupDelay;
 			_timer.Interval = TimeSpan.FromHours(1);
-			if (startup && !_busy)
+			if (startup && !IsBusy)
 			{
 				CleanDownloads();
 			}
@@ -81,118 +122,198 @@ internal sealed class Updater
 	/// </summary>
 	public static Version CurrentVersion => Normalize(typeof(App).Assembly.GetName().Version ?? new Version(0, 0, 0));
 
+	public UpdateStatus Status { get; private set; }
+
+	/// <summary>
+	/// 发现的新版本（Available、Downloading、Verifying、Installing，以及下载这一版时失败的 Failed）；其余为 null。
+	/// </summary>
+	public Release? Latest { get; private set; }
+
+	/// <summary>
+	/// 下载进度，0～1。
+	/// </summary>
+	public double Progress { get; private set; }
+
+	/// <summary>
+	/// Failed 时是失败的原因，其余状态下是附带的一句提示（已跳过某版本、已取消下载等），没有时为 null。
+	/// </summary>
+	public string? Message { get; private set; }
+
+	/// <summary>
+	/// 状态变了（在界面线程上发出）。
+	/// </summary>
+	public event Action? StateChanged;
+
+	/// <summary>
+	/// 正在下载、校验或启动安装：这期间不再检查，以免盖掉进度。
+	/// </summary>
+	bool IsInstalling => Status is UpdateStatus.Downloading or UpdateStatus.Verifying or UpdateStatus.Installing;
+
+	bool IsBusy => IsInstalling || !_manualCheck.IsCompleted || !_autoCheck.IsCompleted;
+
 	public void Start() => _timer.Start();
 
 	public void Stop() => _timer.Stop();
 
-	/// <summary>
-	/// 检查新版本；手动检查时已是最新或查询失败也给出提示，自动检查时只在有新版本、且没被跳过时在通知区提示。
-	/// </summary>
-	public async Task CheckAsync(bool manual)
+	void SetState(UpdateStatus status, Release? latest, string? message = null)
 	{
-		if (_busy)
+		Status = status;
+		Latest = latest;
+		Message = message;
+		StateChanged?.Invoke();
+	}
+
+	/// <summary>
+	/// 检查新版本。手动检查在「关于」页显示检查中、已是最新、失败或发现新版本，正在检查时再点合并成一次；
+	/// 自动检查不显示过程，只在有新版本、且没被跳过时在通知区提示。正在下载、安装时都不检查。
+	/// </summary>
+	public Task CheckAsync(bool manual)
+	{
+		if (IsInstalling)
 		{
-			return;
+			return Task.CompletedTask;
 		}
-		_busy = true;
+		if (manual)
+		{
+			if (_manualCheck.IsCompleted)
+			{
+				_manualCheck = CheckManuallyAsync();
+			}
+			return _manualCheck;
+		}
+		if (!_manualCheck.IsCompleted || !_autoCheck.IsCompleted)
+		{
+			return Task.CompletedTask;
+		}
+		_autoCheck = CheckInBackgroundAsync();
+		return _autoCheck;
+	}
+
+	async Task CheckManuallyAsync()
+	{
+		SetState(UpdateStatus.Checking, null);
+		// 后台检查还没结束时等它结束，再按手动的策略实际查一次：自动检查不为「页面跳转可能滞后」多问接口
+		await _autoCheck;
+		Release? release;
 		try
 		{
-			Release? release;
-			try
-			{
-				release = await FetchLatestAsync(manual);
-			}
-			catch (Exception ex)
-			{
-				Log.Warn("检查更新失败", ex);
-				if (manual)
-				{
-					ShowFailure("检查更新", $"无法获取最新版本信息：{ex.Message}");
-				}
-				return;
-			}
-			_manager.Settings.LastUpdateCheck = DateTime.Now;
-			_manager.SaveSoon();
-			if (release == null || release.Version <= CurrentVersion)
-			{
-				if (manual)
-				{
-					MessageDialog.Show("检查更新", $"当前已是最新版本（{CurrentVersion.ToString(3)}）。", "确定");
-				}
-				return;
-			}
-			if (!manual && string.Equals(release.Tag, _manager.Settings.SkippedVersion, StringComparison.OrdinalIgnoreCase))
-			{
-				return;
-			}
-			if (manual)
-			{
-				Prompt(release);
-			}
-			else
-			{
-				// 点通知时重新检查一次再弹对话框，不用这次的结果：通知可能隔了很久才点，这期间接口限流多半已经恢复、也可能又发了新版本
-				_manager.ShowNotification($"MyDesktop {release.Version.ToString(3)} 已发布", $"当前版本 {CurrentVersion.ToString(3)}，点击查看更新内容并更新。",
-						() => _ = CheckAsync(true));
-			}
+			release = await FetchLatestAsync(true);
 		}
-		finally
+		catch (Exception ex)
 		{
-			_busy = false;
+			Log.Warn("检查更新失败", ex);
+			Fail($"无法获取最新版本信息：{ex.Message}", null);
+			return;
+		}
+		RecordCheck();
+		if (release == null || release.Version <= CurrentVersion)
+		{
+			Log.Info($"手动检查更新：已是最新版本 {CurrentVersion.ToString(3)}");
+			SetState(UpdateStatus.UpToDate, null);
+			return;
+		}
+		// 手动检查不管是否跳过过这个版本
+		Log.Info($"手动检查更新：发现新版本 {release.Tag}");
+		_releaseFromManual = true;
+		SetState(UpdateStatus.Available, release);
+	}
+
+	async Task CheckInBackgroundAsync()
+	{
+		Release? release;
+		try
+		{
+			release = await FetchLatestAsync(false);
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("自动检查更新失败", ex);
+			return;
+		}
+		RecordCheck();
+		if (release == null || release.Version <= CurrentVersion || string.Equals(release.Tag, _manager.Settings.SkippedVersion, StringComparison.OrdinalIgnoreCase))
+		{
+			// 「关于」页空闲时显示的上次检查时间变了
+			if (Status == UpdateStatus.Idle)
+			{
+				StateChanged?.Invoke();
+			}
+			return;
+		}
+		Log.Info($"自动检查更新：发现新版本 {release.Tag}");
+		// 用户正在看手动检查的结果、或正在下载时（等后台检查期间开始的），不拿后台结果盖掉
+		if (Status is UpdateStatus.Idle or UpdateStatus.UpToDate or UpdateStatus.Failed)
+		{
+			_releaseFromManual = false;
+			SetState(UpdateStatus.Available, release);
+		}
+		// 点通知时打开「关于」页重新检查一次，不用这次的结果：通知可能隔了很久才点，这期间接口限流多半已经恢复、也可能又发了新版本
+		_manager.ShowNotification($"MyDesktop {release.Version.ToString(3)} 已发布", $"当前版本 {CurrentVersion.ToString(3)}，点击查看更新内容并更新。",
+				_manager.ShowUpdateInSettings);
+	}
+
+	void RecordCheck()
+	{
+		_manager.Settings.LastUpdateCheck = DateTime.Now;
+		_manager.SaveSoon();
+	}
+
+	/// <summary>
+	/// 失败：设置窗口关着时（比如下载期间关掉了）另在通知区提示，点开进「关于」页看原因、重试。
+	/// </summary>
+	void Fail(string reason, Release? release)
+	{
+		SetState(UpdateStatus.Failed, release, reason);
+		if (!_manager.IsSettingsOpen)
+		{
+			_manager.ShowNotification("MyDesktop 更新失败", $"{reason}\n点击查看详情。", () => _manager.ShowSettingsPage("关于"));
 		}
 	}
 
 	/// <summary>
-	/// 弹出更新对话框：立即更新、跳过此版本或稍后。已经开着一个时（比如手动检查弹出的）不再弹第二个。
+	/// 「立即更新」：显示的是后台检查的结果时，先按手动策略重查，同一版本才下载；查到更新的版本就换成它的说明，等用户再点一次。
 	/// </summary>
-	void Prompt(Release release)
+	public async Task InstallAsync()
 	{
-		if (_prompting)
+		if (Latest is not Release release || Status is not (UpdateStatus.Available or UpdateStatus.Failed))
 		{
 			return;
 		}
-		_prompting = true;
-		try
+		if (!_releaseFromManual)
 		{
-			var message = $"MyDesktop {release.Version.ToString(3)} 已发布，当前版本 {CurrentVersion.ToString(3)}。";
-			if (release.Notes == null)
+			await CheckAsync(true);
+			if (Status != UpdateStatus.Available || Latest is not Release checkedRelease || checkedRelease.Version != release.Version)
 			{
-				message += "\n\n暂时取不到这次的更新内容，可以点「查看更新内容」到发行版页面查看。";
+				return;
 			}
-			else if (release.Notes.Length > 0)
-			{
-				message += $"\n\n{release.Notes}";
-			}
-			// 最后一个按钮响应 Esc，放「稍后」
-			// 不用模态：对话框开着时设置、托盘菜单照常能用
-			// 取不到发行说明时多一个「查看更新内容」：打开发行版页面后重新弹出对话框，让用户看完再决定
-			int choice;
-			while (true)
-			{
-				choice = release.Notes == null
-						? MessageDialog.ShowModeless("发现新版本", message, "立即更新", "跳过此版本", "查看更新内容", "稍后")
-						: MessageDialog.ShowModeless("发现新版本", message, "立即更新", "跳过此版本", "稍后");
-				if (release.Notes != null || choice != 2)
-				{
-					break;
-				}
-				OpenPage($"https://github.com{TagPathPrefix}{release.Tag}");
-			}
-			if (choice == 1)
-			{
-				_manager.Settings.SkippedVersion = release.Tag;
-				_manager.SaveSoon();
-			}
-			else if (choice == 0)
-			{
-				DownloadAndInstall(release);
-			}
+			release = checkedRelease;
 		}
-		finally
-		{
-			_prompting = false;
-		}
+		await DownloadAndInstallAsync(release);
 	}
+
+	/// <summary>
+	/// 「跳过此版本」：自动检查不再提示这个版本，回到空闲。
+	/// </summary>
+	public void Skip()
+	{
+		if (Latest is not Release release || Status is not (UpdateStatus.Available or UpdateStatus.Failed))
+		{
+			return;
+		}
+		_manager.Settings.SkippedVersion = release.Tag;
+		_manager.SaveSoon();
+		Log.Info($"跳过版本 {release.Tag}");
+		SetState(UpdateStatus.Idle, null, $"已跳过 {release.Tag}");
+	}
+
+	/// <summary>
+	/// 「取消」：只有点它才停止下载（关掉设置窗口不停）。
+	/// </summary>
+	public void CancelDownload() => _downloadCancel?.Cancel();
+
+	public static void OpenReleasesPage() => OpenPage(ReleasesPage);
+
+	public static void OpenPage(Release release) => OpenPage(release.PageUrl);
 
 	/// <summary>
 	/// 取最新正式版：先走发行版页面加更新日志（不占 api.github.com 的匿名额度，见 FetchLatestFromPageAsync），
@@ -470,41 +591,69 @@ internal sealed class Updater
 		_ => null,
 	};
 
-	void DownloadAndInstall(Release release)
+	async Task DownloadAndInstallAsync(Release release)
 	{
 		var file = Path.Combine(DownloadFolder, release.AssetName);
-		bool done = MessageDialog.ShowProgress("正在下载更新", $"MyDesktop {release.Version.ToString(3)}（{release.AssetSize / 1048576.0:0.0} MB）",
-				(progress, token) => DownloadAsync(release, file, progress, token), out var error);
-		if (!done)
+		// 上次下载好了、只是在管理员确认里取消了安装的，不用重新下载，照样重新核对签名
+		if (!File.Exists(file))
 		{
-			if (error != null)
+			using var cancel = new CancellationTokenSource();
+			_downloadCancel = cancel;
+			Progress = 0;
+			SetState(UpdateStatus.Downloading, release);
+			try
 			{
-				Log.Warn("下载更新失败", error);
-				ShowFailure("更新失败", $"下载安装包失败：{error.Message}");
+				await DownloadAsync(release, file, new Progress<double>(value =>
+				{
+					Progress = value;
+					StateChanged?.Invoke();
+				}), cancel.Token);
 			}
-			return;
+			catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+			{
+				Log.Info($"取消下载更新 {release.Tag}");
+				_releaseFromManual = true;
+				SetState(UpdateStatus.Available, release, "已取消下载");
+				return;
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("下载更新失败", ex);
+				Fail($"下载安装包失败：{ex.Message}", release);
+				return;
+			}
+			finally
+			{
+				_downloadCancel = null;
+			}
 		}
-		if (!IsSignedByPublisher(file))
+		SetState(UpdateStatus.Verifying, release);
+		if (!await Task.Run(() => IsSignedByPublisher(file)))
 		{
 			Log.Warn($"安装包签名校验未通过：{file}");
 			TryDelete(file);
-			ShowFailure("更新失败", "下载的安装包没有通过签名校验，已删除。");
+			Fail("下载的安装包没有通过签名校验，已删除。", release);
 			return;
 		}
+		SetState(UpdateStatus.Installing, release, "正在启动安装程序，请在系统弹出的确认里点「是」");
 		try
 		{
 			// 安装程序需要管理员权限，系统会弹出确认；它会先让本程序正常退出，装完再重新启动
 			Process.Start(new ProcessStartInfo(file, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /autoupdate=1") { UseShellExecute = true })?.Dispose();
 			Log.Info($"开始安装更新 {release.Tag}");
+			SetState(UpdateStatus.Installing, release, "安装程序已启动，MyDesktop 即将退出，装完会自动重新启动");
 		}
 		catch (Win32Exception ex) when (ex.NativeErrorCode == ERROR_CANCELLED)
 		{
-			// 用户在管理员确认里点了「否」
+			// 用户在管理员确认里点了「否」：退回可以再点「立即更新」的状态，下载好的安装包留着
+			Log.Info($"在管理员确认里取消了安装更新 {release.Tag}");
+			_releaseFromManual = true;
+			SetState(UpdateStatus.Available, release, "已取消安装，可以再点「立即更新」");
 		}
 		catch (Exception ex)
 		{
 			Log.Warn("启动安装程序失败", ex);
-			ShowFailure("更新失败", $"无法启动安装程序：{ex.Message}");
+			Fail($"无法启动安装程序：{ex.Message}", release);
 		}
 	}
 
@@ -567,14 +716,6 @@ internal sealed class Updater
 		stream.CopyTo(memory);
 		using var certificate = X509CertificateLoader.LoadCertificate(memory.ToArray());
 		return certificate.Thumbprint;
-	}
-
-	static void ShowFailure(string title, string message)
-	{
-		if (MessageDialog.Show(title, $"{message}\n\n可以到发行版页面手动下载最新版本。", "打开发行版页面", "关闭") == 0)
-		{
-			OpenPage(ReleasesPage);
-		}
 	}
 
 	static void OpenPage(string url)

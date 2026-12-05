@@ -10,11 +10,40 @@ using MyDesktop.Models;
 namespace MyDesktop.Views;
 
 /// <summary>
-/// 隐私模式此刻要打码哪些内容（已经算上了总开关和「桌面在前台时露出」）；RevealOnHover 表示鼠标指着的那一块露出，Level 是模糊程度（见 Privacy.MinLevel）。
+/// 一个区域此刻要打码的内容。
 /// </summary>
-internal readonly record struct PrivacyState(bool Icons, bool Names, bool Titles, bool RevealOnHover, int Level)
+internal readonly record struct PrivacyMask(bool Icons, bool Names, bool Titles);
+
+/// <summary>
+/// 隐私模式此刻各区域要打码哪些内容（已经算上了总开关和「桌面在前台时露出」）；RevealOnHover 表示鼠标指着的那一块露出，Level 是模糊程度（见 Privacy.MinLevel）。
+/// </summary>
+internal readonly record struct PrivacyState(PrivacyMask DesktopIcons, PrivacyMask DesktopFences, PrivacyMask PortalFences, PrivacyMask SmartFences,
+		bool RevealOnHover, int Level)
 {
-	public bool Any => Icons || Names || Titles;
+	public PrivacyMask For(PrivacyArea area)
+	{
+		return area switch
+		{
+			PrivacyArea.DesktopIcons => DesktopIcons,
+			PrivacyArea.DesktopFences => DesktopFences,
+			PrivacyArea.PortalFences => PortalFences,
+			PrivacyArea.SmartFences => SmartFences,
+		};
+	}
+
+	/// <summary>
+	/// 有哪个区域在打码图标图片。
+	/// </summary>
+	public bool AnyIcons => DesktopIcons.Icons || DesktopFences.Icons || PortalFences.Icons || SmartFences.Icons;
+
+	public bool AnyNames => DesktopIcons.Names || DesktopFences.Names || PortalFences.Names || SmartFences.Names;
+
+	public bool AnyTitles => DesktopIcons.Titles || DesktopFences.Titles || PortalFences.Titles || SmartFences.Titles;
+
+	/// <summary>
+	/// 从一个区域飞到另一个区域的图标要不要打码：两端任一打码就打码，免得起飞或落地的那一下露出来。
+	/// </summary>
+	public bool IconsBetween(PrivacyArea from, PrivacyArea to) => For(from).Icons || For(to).Icons;
 }
 
 /// <summary>
@@ -132,7 +161,7 @@ internal static class Privacy
 	public static int GetLevel(DependencyObject element) => (int)element.GetValue(LevelProperty);
 
 	/// <summary>
-	/// 换成新的状态，变了才通知各窗口；全部不打码时清掉图标的模糊缓存。
+	/// 换成新的状态，变了才通知各窗口；所有区域都不再打码图标时清掉图标的模糊缓存。
 	/// </summary>
 	public static void Update(PrivacyState state)
 	{
@@ -141,7 +170,7 @@ internal static class Privacy
 			return;
 		}
 		Current = state;
-		if (!state.Icons)
+		if (!state.AnyIcons)
 		{
 			BlurredIcons.Clear();
 		}
@@ -149,13 +178,30 @@ internal static class Privacy
 	}
 
 	/// <summary>
-	/// 把状态设到窗口（或别的根元素）上；revealed 为 true 时整块露出（鼠标在分区上）。
+	/// 分区属于哪个隐私区域：桌面分区、映射分区、智能分区（智能分区也是映射分区的一种，先看它）。
 	/// </summary>
-	public static void Apply(DependencyObject root, PrivacyState state, bool revealed)
+	public static PrivacyArea AreaOf(FenceSettings fence)
 	{
-		SetIconsHidden(root, state.Icons && !revealed);
-		SetNamesHidden(root, state.Names && !revealed);
-		SetTitlesHidden(root, state.Titles && !revealed);
+		return fence.Smart != null ? PrivacyArea.SmartFences : fence.IsPortal ? PrivacyArea.PortalFences : PrivacyArea.DesktopFences;
+	}
+
+	/// <summary>
+	/// 把一个区域的状态设到窗口（或别的根元素）上；revealed 为 true 时整块露出（鼠标在分区上）。该区域没勾的内容按不打码设。
+	/// </summary>
+	public static void Apply(DependencyObject root, PrivacyState state, PrivacyArea area, bool revealed)
+	{
+		var mask = state.For(area);
+		SetIconsHidden(root, mask.Icons && !revealed);
+		SetNamesHidden(root, mask.Names && !revealed);
+		SetTitlesHidden(root, mask.Titles && !revealed);
+		ApplyShared(root, state);
+	}
+
+	/// <summary>
+	/// 只设露出时机和模糊程度：内容来自好几个区域的窗口（速览的搜索框）按行由模板的触发器打码。
+	/// </summary>
+	public static void ApplyShared(DependencyObject root, PrivacyState state)
+	{
 		SetRevealOnHover(root, state.RevealOnHover);
 		SetLevel(root, state.Level);
 	}

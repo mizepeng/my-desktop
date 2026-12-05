@@ -15,7 +15,6 @@
 			<RowDefinition Height="Auto" />
 			<RowDefinition Height="*" />
 			<RowDefinition Height="Auto" />
-			<RowDefinition Height="Auto" />
 		</Grid.RowDefinitions>
 		<TextBlock x:Name="HeaderText" Margin="0,0,0,12" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
 		<!-- 说明最多显示 20 行，再长（如新版本的更新说明）就在这里滚动；屏幕矮时窗口另有限高（见构造函数），这里跟着变矮。
@@ -24,8 +23,6 @@
 			<!-- 说明按行生成（见 SetMessage）：以「• 」开头的行是列表项，折行后和第一行的文字对齐 -->
 			<StackPanel x:Name="MessagePanel" />
 		</ScrollViewer>
-		<!-- 只在显示进度时出现 -->
-		<ProgressBar x:Name="ProgressBar" Grid.Row="2" Height="4" Margin="0,16,0,0" Maximum="1" Visibility="Collapsed" />
-		<StackPanel x:Name="ButtonPanel" Grid.Row="3" Margin="0,24,0,0" HorizontalAlignment="Right" Orientation="Horizontal" />
+		<StackPanel x:Name="ButtonPanel" Grid.Row="2" Margin="0,24,0,0" HorizontalAlignment="Right" Orientation="Horizontal" />
 	</Grid>
 </Window>

@@ -492,6 +492,10 @@
 										<Trigger SourceName="TabHit" Property="IsMouseOver" Value="True">
 											<Setter TargetName="Tab" Property="Background" Value="{DynamicResource FenceHover}" />
 										</Trigger>
+										<!-- 隐私模式：标签按所属分区的区域打码，要排在下面鼠标指着时露出的触发器之前，后者才能盖过它 -->
+										<DataTrigger Binding="{Binding TitleObscured}" Value="True">
+											<Setter TargetName="TabHit" Property="local:Privacy.TitlesHidden" Value="True" />
+										</DataTrigger>
 										<Trigger SourceName="TabHit" Property="local:Privacy.TitlesHidden" Value="True">
 											<Setter TargetName="Tab" Property="Effect" Value="{StaticResource PrivacyTabBlur}" />
 										</Trigger>

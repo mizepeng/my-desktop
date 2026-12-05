@@ -424,8 +424,8 @@ internal sealed class TextShadow : Decorator
 			}
 		}
 		_obscured = text;
-		// 露出后多半还会再打码（鼠标移开），隐私模式还要给这类文字打码时留着模糊位图，不用重画
-		if (!(IsTitle ? Privacy.Current.Titles : Privacy.Current.Names))
+		// 露出后多半还会再打码（鼠标移开），隐私模式还有区域要给这类文字打码时留着模糊位图，不用重画
+		if (!(IsTitle ? Privacy.Current.AnyTitles : Privacy.Current.AnyNames))
 		{
 			_blur = null;
 			_blurKey = null;

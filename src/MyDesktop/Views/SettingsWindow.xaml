@@ -43,9 +43,11 @@
 				</Trigger>
 			</Style.Triggers>
 		</Style>
-		<!-- 左侧导航：主题自带的列表项是直角，改成和卡片一样的圆角 -->
+		<!-- 左侧导航：主题自带的列表项是直角，改成和卡片一样的圆角。
+			Fluent 的滚动条（宽 12）叠在内容右侧、不占宽度，较大缩放下导航放不下出现滚动条时会压住选中项：项目右边留出 16（12 + 4）。
+			留在项目的 Margin 上而不是列表的 Padding 上：Padding 经主题模板传给哪一层说不准，放到外层的话滚动条也跟着左移，照样压住 -->
 		<Style x:Key="NavItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-			<Setter Property="Margin" Value="0,1" />
+			<Setter Property="Margin" Value="0,1,16,1" />
 			<Setter Property="Border.CornerRadius" Value="6" />
 		</Style>
 	</Window.Resources>
@@ -56,7 +58,7 @@
 			<ColumnDefinition Width="*" />
 		</Grid.ColumnDefinitions>
 
-		<DockPanel Margin="12,18,6,16">
+		<DockPanel Margin="12,18,0,16">
 			<StackPanel Margin="8,0,0,18" DockPanel.Dock="Top" Orientation="Horizontal">
 				<Image Width="30" Height="30" Source="/Assets/app.png" RenderOptions.BitmapScalingMode="HighQuality" />
 				<TextBlock Margin="10,0,0,0" VerticalAlignment="Center" FontSize="18" FontWeight="SemiBold" Text="MyDesktop" />
@@ -64,6 +66,7 @@
 			<ListBox x:Name="NavList"
 					Background="Transparent"
 					BorderThickness="0"
+					ScrollViewer.HorizontalScrollBarVisibility="Disabled"
 					ItemContainerStyle="{StaticResource NavItem}"
 					SelectionChanged="NavList_SelectionChanged">
 				<ListBoxItem Content="常规" IsSelected="True" />
@@ -619,19 +622,68 @@
 							</StackPanel>
 						</CheckBox>
 					</Border>
+					<!-- 打码哪些内容：每个区域一张卡片（Max 2026-12-05 定为矩阵），区域按图标画在哪个窗口判定 -->
+					<TextBlock Style="{StaticResource SectionTitle}" Text="打码哪些内容" />
 					<Border Style="{StaticResource Card}">
 						<DockPanel>
 							<StackPanel VerticalAlignment="Center" DockPanel.Dock="Right" Orientation="Horizontal">
-								<CheckBox x:Name="PrivacyIconsBox" Content="图标图片" Click="PrivacyOption_Changed" />
-								<CheckBox x:Name="PrivacyNamesBox" Margin="12,0,0,0" Content="图标名称" Click="PrivacyOption_Changed" />
-								<CheckBox x:Name="PrivacyTitlesBox" Margin="12,0,0,0" Content="分区标题" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacyDesktopIconsIconsBox" Content="图标图片" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacyDesktopIconsNamesBox" Margin="12,0,0,0" Content="图标名称" Click="PrivacyOption_Changed" />
+								<!-- 散放图标没有分区标题；占住位置，和下面几张卡片的勾选框对齐 -->
+								<CheckBox Margin="12,0,0,0" Content="分区标题" Visibility="Hidden" />
 							</StackPanel>
 							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-								<TextBlock Text="打码哪些内容" />
-								<TextBlock Style="{StaticResource Hint}" Text="速览的搜索框里的图标、名称和所在分区也一起打码" />
+								<TextBlock Text="桌面图标" />
+								<TextBlock Style="{StaticResource Hint}" Text="桌面上没有放进分区的图标；速览的搜索框里来自桌面的那几行也按这里打码" />
 							</StackPanel>
 						</DockPanel>
 					</Border>
+					<Border Style="{StaticResource Card}">
+						<DockPanel>
+							<StackPanel VerticalAlignment="Center" DockPanel.Dock="Right" Orientation="Horizontal">
+								<CheckBox x:Name="PrivacyDesktopFencesIconsBox" Content="图标图片" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacyDesktopFencesNamesBox" Margin="12,0,0,0" Content="图标名称" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacyDesktopFencesTitlesBox" Margin="12,0,0,0" Content="分区标题" Click="PrivacyOption_Changed" />
+							</StackPanel>
+							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+								<TextBlock Text="桌面分区" />
+								<TextBlock Style="{StaticResource Hint}" Text="收纳桌面图标的分区；速览的搜索框里来自分区的那几行也按这里打码" />
+							</StackPanel>
+						</DockPanel>
+					</Border>
+					<Border Style="{StaticResource Card}">
+						<DockPanel>
+							<StackPanel VerticalAlignment="Center" DockPanel.Dock="Right" Orientation="Horizontal">
+								<CheckBox x:Name="PrivacyPortalFencesIconsBox" Content="图标图片" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacyPortalFencesNamesBox" Margin="12,0,0,0" Content="图标名称" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacyPortalFencesTitlesBox" Margin="12,0,0,0" Content="分区标题" Click="PrivacyOption_Changed" />
+							</StackPanel>
+							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+								<TextBlock Text="映射分区" />
+								<TextBlock Style="{StaticResource Hint}" Text="显示某个文件夹内容的分区" />
+							</StackPanel>
+						</DockPanel>
+					</Border>
+					<Border Style="{StaticResource Card}">
+						<DockPanel>
+							<StackPanel VerticalAlignment="Center" DockPanel.Dock="Right" Orientation="Horizontal">
+								<CheckBox x:Name="PrivacySmartFencesIconsBox" Content="图标图片" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacySmartFencesNamesBox" Margin="12,0,0,0" Content="图标名称" Click="PrivacyOption_Changed" />
+								<CheckBox x:Name="PrivacySmartFencesTitlesBox" Margin="12,0,0,0" Content="分区标题" Click="PrivacyOption_Changed" />
+							</StackPanel>
+							<StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+								<TextBlock Text="智能分区" />
+								<TextBlock Style="{StaticResource Hint}" Text="按条件筛选文件夹内容的分区" />
+							</StackPanel>
+						</DockPanel>
+					</Border>
+					<TextBlock x:Name="PrivacyNothingHint"
+							Margin="0,0,0,4"
+							Style="{StaticResource Hint}"
+							Foreground="{DynamicResource SystemFillColorCautionBrush}"
+							Text="没有勾选任何内容时，打开隐私模式也不会打码"
+							Visibility="Collapsed" />
+					<TextBlock Style="{StaticResource SectionTitle}" Text="其他设置" />
 					<Border Style="{StaticResource Card}">
 						<StackPanel>
 							<DockPanel>
@@ -997,16 +1049,55 @@
 					</Border>
 
 					<TextBlock Style="{StaticResource SectionTitle}" Text="更新" />
+					<!-- 检查、下载的结果都在这里显示，不弹对话框（见 Services/Updater 和 RenderUpdate） -->
 					<Border Style="{StaticResource Card}">
-						<DockPanel>
-							<Button VerticalAlignment="Center" Content="检查更新" DockPanel.Dock="Right" Click="CheckUpdate_Click" />
-							<CheckBox x:Name="AutoUpdateBox" Margin="0,0,12,0" Click="Setting_Changed">
-								<StackPanel>
-									<TextBlock Text="自动检查更新" />
-									<TextBlock Style="{StaticResource Hint}" Text="启动后和之后每天检查一次新版本，有新版本时提示更新" />
+						<StackPanel>
+							<DockPanel>
+								<Button x:Name="CheckUpdateButton" VerticalAlignment="Center" Content="检查更新" DockPanel.Dock="Right" Click="CheckUpdate_Click" />
+								<CheckBox x:Name="AutoUpdateBox" Margin="0,0,12,0" Click="Setting_Changed">
+									<StackPanel>
+										<TextBlock Text="自动检查更新" />
+										<TextBlock Style="{StaticResource Hint}" Text="启动后和之后每天检查一次新版本，有新版本时在通知区提示" />
+									</StackPanel>
+								</CheckBox>
+							</DockPanel>
+							<DockPanel Margin="0,10,0,0">
+								<!-- 只在检查中显示；离开检查中时同时关掉 IsIndeterminate，免得折叠后动画还在空转 -->
+								<ProgressBar x:Name="UpdateCheckingBar" Width="64" Margin="0,0,10,0" VerticalAlignment="Center" Visibility="Collapsed" />
+								<TextBlock x:Name="UpdateStatusText" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap">
+									<Run x:Name="UpdateStatusRun" />
+									<Hyperlink x:Name="UpdateReleasesLink" Click="OpenReleasesPage_Click">打开发行版页面</Hyperlink>
+								</TextBlock>
+							</DockPanel>
+						</StackPanel>
+					</Border>
+					<Border x:Name="UpdateAvailableCard" Style="{StaticResource Card}" Visibility="Collapsed">
+						<StackPanel>
+							<TextBlock x:Name="UpdateVersionText" FontSize="16" FontWeight="SemiBold" />
+							<!-- 更新内容和更新对话框的排版一样（MessageDialog.FillMessage），限高滚动：Fluent 的滚动条（宽 12）叠在内容上，
+								向右伸进卡片的边距 16、内容右边留出 16，滚动条落在边距里不压字 -->
+							<ScrollViewer x:Name="UpdateNotesScroll" MaxHeight="260" Margin="0,10,-16,0" Padding="0,0,16,0" Focusable="False" VerticalScrollBarVisibility="Auto">
+								<StackPanel x:Name="UpdateNotesPanel" />
+							</ScrollViewer>
+							<TextBlock x:Name="UpdateNotesMissing" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed">
+								<Run Text="暂时取不到这次的更新内容，可以" />
+								<Hyperlink Click="OpenReleaseNotes_Click">到发行版页面查看</Hyperlink>
+							</TextBlock>
+							<StackPanel x:Name="UpdateActions" Margin="0,12,0,0">
+								<TextBlock Style="{StaticResource Hint}" Text="下载完成后会自动安装并退出 MyDesktop，装完自动重新启动；系统会弹出管理员确认" />
+								<StackPanel Margin="0,8,0,0" Orientation="Horizontal">
+									<Button x:Name="InstallUpdateButton" MinWidth="96" Style="{DynamicResource AccentButtonStyle}" Content="立即更新" Click="InstallUpdate_Click" />
+									<Button x:Name="SkipUpdateButton" MinWidth="96" Margin="8,0,0,0" Content="跳过此版本" Click="SkipUpdate_Click" />
 								</StackPanel>
-							</CheckBox>
-						</DockPanel>
+							</StackPanel>
+							<DockPanel x:Name="UpdateProgressPanel" Margin="0,12,0,0" Visibility="Collapsed">
+								<Button x:Name="CancelUpdateButton" MinWidth="96" Margin="12,0,0,0" VerticalAlignment="Center" Content="取消" DockPanel.Dock="Right" Click="CancelUpdate_Click" />
+								<StackPanel VerticalAlignment="Center">
+									<TextBlock x:Name="UpdateProgressText" Style="{StaticResource Hint}" />
+									<ProgressBar x:Name="UpdateProgressBar" Margin="0,6,0,0" Maximum="1" />
+								</StackPanel>
+							</DockPanel>
+						</StackPanel>
 					</Border>
 
 					<TextBlock Style="{StaticResource SectionTitle}" Text="数据" />

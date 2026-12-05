@@ -161,9 +161,107 @@ public enum PrivacyReveal
 }
 
 /// <summary>
+/// 隐私模式分开设置的区域，按图标画在哪个窗口判定（见 Views/Privacy.AreaOf）。
+/// </summary>
+public enum PrivacyArea
+{
+	/// <summary>
+	/// 桌面上散放的图标（图标层）。
+	/// </summary>
+	DesktopIcons,
+	DesktopFences,
+	PortalFences,
+	SmartFences,
+}
+
+/// <summary>
+/// 隐私模式下一个区域打码哪些内容。
+/// </summary>
+public sealed class PrivacyContent
+{
+	public bool Icons { get; set; }
+
+	/// <summary>
+	/// 图标名称（详细信息视图里的日期、类型、大小也算）。
+	/// </summary>
+	public bool Names { get; set; }
+
+	/// <summary>
+	/// 分区标题，包括标签页的标题和映射分区进入子文件夹后的路径；桌面图标区域没有标题，始终为 false。
+	/// </summary>
+	public bool Titles { get; set; }
+
+	public PrivacyContent Clone() => new() { Icons = Icons, Names = Names, Titles = Titles };
+}
+
+/// <summary>
+/// 隐私模式各区域打码的内容。
+/// </summary>
+public sealed class PrivacyAreas
+{
+	public PrivacyContent DesktopIcons { get; set; } = new();
+
+	public PrivacyContent DesktopFences { get; set; } = new();
+
+	public PrivacyContent PortalFences { get; set; } = new();
+
+	public PrivacyContent SmartFences { get; set; } = new();
+
+	public PrivacyContent For(PrivacyArea area)
+	{
+		return area switch
+		{
+			PrivacyArea.DesktopIcons => DesktopIcons,
+			PrivacyArea.DesktopFences => DesktopFences,
+			PrivacyArea.PortalFences => PortalFences,
+			PrivacyArea.SmartFences => SmartFences,
+		};
+	}
+
+	/// <summary>
+	/// 新装的默认值：桌面图标不打码，三种分区三项全打码（Max 2026-12-05 定）。
+	/// </summary>
+	public static PrivacyAreas CreateDefaults()
+	{
+		return new PrivacyAreas
+		{
+			DesktopIcons = new PrivacyContent(),
+			DesktopFences = new PrivacyContent { Icons = true, Names = true, Titles = true },
+			PortalFences = new PrivacyContent { Icons = true, Names = true, Titles = true },
+			SmartFences = new PrivacyContent { Icons = true, Names = true, Titles = true },
+		};
+	}
+
+	/// <summary>
+	/// 旧配置升级：四个区域都照搬旧的三个全局开关，保留升级前的样子（桌面图标没有标题）。
+	/// </summary>
+	public static PrivacyAreas FromLegacy(bool icons, bool names, bool titles)
+	{
+		return new PrivacyAreas
+		{
+			DesktopIcons = new PrivacyContent { Icons = icons, Names = names },
+			DesktopFences = new PrivacyContent { Icons = icons, Names = names, Titles = titles },
+			PortalFences = new PrivacyContent { Icons = icons, Names = names, Titles = titles },
+			SmartFences = new PrivacyContent { Icons = icons, Names = names, Titles = titles },
+		};
+	}
+
+	public PrivacyAreas Clone()
+	{
+		return new PrivacyAreas
+		{
+			DesktopIcons = DesktopIcons.Clone(),
+			DesktopFences = DesktopFences.Clone(),
+			PortalFences = PortalFences.Clone(),
+			SmartFences = SmartFences.Clone(),
+		};
+	}
+}
+
+/// <summary>
 /// 全局设置与全部分区布局，序列化为数据目录下的 settings.json。
 /// </summary>
-public sealed class AppSettings
+public sealed class AppSettings : IJsonOnDeserializing, IJsonOnDeserialized
 {
 	public bool DoubleClickToHide { get; set; } = true;
 
@@ -354,19 +452,68 @@ public sealed class AppSettings
 	public bool PrivacyMode { get; set; }
 
 	/// <summary>
-	/// 隐私模式下打码图标图片。
+	/// 隐私模式下各区域打码哪些内容。配置里没有这一项的是 1.15.3 及以前的旧配置，读完后按旧的三个全局开关填（见 OnDeserialized）。
 	/// </summary>
-	public bool PrivacyIcons { get; set; } = true;
+	public PrivacyAreas PrivacyAreas { get; set; } = PrivacyAreas.CreateDefaults();
+
+	// 旧配置的三个全局开关（没写过时就是当时的默认值 true），只在迁移时用
+	bool _legacyPrivacyIcons = true;
+	bool _legacyPrivacyNames = true;
+	bool _legacyPrivacyTitles = true;
 
 	/// <summary>
-	/// 隐私模式下打码图标名称（详细信息视图里的日期、类型、大小也算）。
+	/// 1.15.3 及以前全局的「打码图标图片」：只读不写，迁移成 PrivacyAreas。
 	/// </summary>
-	public bool PrivacyNames { get; set; } = true;
+	[JsonPropertyName("PrivacyIcons")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public bool? LegacyPrivacyIcons
+	{
+		get => null;
+		set => _legacyPrivacyIcons = value ?? true;
+	}
 
 	/// <summary>
-	/// 隐私模式下打码分区标题，包括标签页的标题和映射分区进入子文件夹后的路径。
+	/// 1.15.3 及以前全局的「打码图标名称」：只读不写，迁移成 PrivacyAreas。
 	/// </summary>
-	public bool PrivacyTitles { get; set; } = true;
+	[JsonPropertyName("PrivacyNames")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public bool? LegacyPrivacyNames
+	{
+		get => null;
+		set => _legacyPrivacyNames = value ?? true;
+	}
+
+	/// <summary>
+	/// 1.15.3 及以前全局的「打码分区标题」：只读不写，迁移成 PrivacyAreas。
+	/// </summary>
+	[JsonPropertyName("PrivacyTitles")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public bool? LegacyPrivacyTitles
+	{
+		get => null;
+		set => _legacyPrivacyTitles = value ?? true;
+	}
+
+	/// <summary>
+	/// 从配置文件读入前先清掉 PrivacyAreas：读完还是空的，说明是没有这一项的旧配置（新装不经过反序列化，直接用默认值）。
+	/// </summary>
+	void IJsonOnDeserializing.OnDeserializing() => PrivacyAreas = null!;
+
+	void IJsonOnDeserialized.OnDeserialized()
+	{
+		if (PrivacyAreas == null)
+		{
+			// 旧配置升级保留现状：四个区域都按旧的全局开关打码，桌面图标也照旧打码，不用新装的默认值；下次保存时写回新字段，只迁移这一次
+			PrivacyAreas = PrivacyAreas.FromLegacy(_legacyPrivacyIcons, _legacyPrivacyNames, _legacyPrivacyTitles);
+			PrivacyAreasMigrated = true;
+		}
+	}
+
+	/// <summary>
+	/// 这次读入的是旧配置，PrivacyAreas 刚由旧的全局开关迁移过来（启动时记日志用，不保存）。
+	/// </summary>
+	[JsonIgnore]
+	public bool PrivacyAreasMigrated { get; private set; }
 
 	/// <summary>
 	/// 隐私模式下打码的内容什么时候露出来。

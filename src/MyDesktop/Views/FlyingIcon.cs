@@ -120,10 +120,11 @@ internal sealed class FlyingIcon
 	int _height;
 
 	/// <param name="insertAfter">层级上排在这个窗口之后，见 FenceManager.FlightInsertAfter。</param>
-	public FlyingIcon(ImageSource icon, IntPtr insertAfter)
+	/// <param name="blurred">隐私模式下画成色团：由调用方按起点和终点所属的区域决定（见 PrivacyState.IconsBetween）。</param>
+	public FlyingIcon(ImageSource icon, IntPtr insertAfter, bool blurred)
 	{
 		_icon = icon;
-		_blurred = Privacy.Current.Icons;
+		_blurred = blurred;
 		_insertAfter = insertAfter;
 		// 内容全由 UpdateLayeredWindow 提供；窗口类见 DesktopHost.LayeredWindowClass（层级要在 WM_WINDOWPOSCHANGING 里定）
 		_hwnd = CreateWindowEx((uint)(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW), DesktopHost.LayeredWindowClass(), null,

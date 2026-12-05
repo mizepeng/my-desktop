@@ -214,8 +214,8 @@ internal sealed class FenceManager
 		NotifyIfUpgraded(firstRun);
 		NotifyIfElevated();
 		NotifyIfRuntimeOutdated();
-		// 旧版本的登录计划任务迁回 Run 项，不耽误接管桌面
-		_dispatcher.InvokeAsync(AutoStart.MigrateTask, DispatcherPriority.Background);
+		// Run 项、旧版本直接启动主程序的计划任务换成计划任务跳板，不耽误接管桌面
+		_dispatcher.InvokeAsync(AutoStart.Migrate, DispatcherPriority.Background);
 
 		// 上次异常退出时桌面图标可能停留在隐藏状态，启动时先恢复
 		if (!DesktopHost.IconsHiddenBySystem())
@@ -259,8 +259,23 @@ internal sealed class FenceManager
 		_desktopActive = IsPrivacyDesktop(GetForegroundWindow());
 		ApplyPrivacy();
 		ApplyStartupHidden();
-		// 系统关掉了「显示桌面图标」时桌面上没有图标可以飞；启动时就藏起了图标或分区的、关掉了飞入动画的也不播
+		// 系统关掉了「显示桌面图标」时桌面上没有图标可以飞；启动时就藏起了图标或分区的、关掉了飞入动画的也不播。
+		// 用户看不到桌面时（开机自动登录后锁屏、会话断开、查不到状态）也不播，立即接管：以前在这里等登录界面退出再接管，
+		// 开机走 ARSO 时白等约 20 秒。在打开分区窗口之前定下来，不用先藏起待飞的图标再补救
 		_flyInAtStartup = Settings.FlightAnimation && !DesktopHost.IconsHiddenBySystem() && !_iconsHidden && !_fencesHidden;
+		if (_flyInAtStartup)
+		{
+			var session = SessionState.Query();
+			if (!session.IsActiveAndUnlocked)
+			{
+				_flyInAtStartup = false;
+				Log.Info($"启动分段：用户看不到桌面（会话{session}），不播启动动画，立即接管");
+			}
+		}
+		else
+		{
+			Log.Info($"启动分段：不播启动动画（{StartupFlightOffReason()}）");
+		}
 		PruneHighlights();
 		// 分区和桌面图标层打开时就按系统文本大小排字
 		TextFont.Scale = Settings.FollowTextScale ? TextFont.ReadSystemScale() : 1;
@@ -283,15 +298,8 @@ internal sealed class FenceManager
 				_ = window.WarmUpBackdropAsync();
 			}
 		}, DispatcherPriority.ApplicationIdle);
-		// 要播启动动画时先等桌面显示出来、分区里的图标加载好，再接管桌面图标
-		if (_flyInAtStartup)
-		{
-			_ = StartTakeoverWhenReadyAsync();
-		}
-		else
-		{
-			StartTakeover();
-		}
+		// 要播启动动画时，接管后先等分区里的图标加载好再藏起资源管理器的图标列表（见 WaitForFenceIconsAsync）
+		StartTakeover();
 		UpdateCutState();
 		ApplyMouseHookSettings();
 		Organizer.ApplyWatchSetting();
@@ -409,43 +417,19 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
-	/// 让用户看得到启动动画：开机自启时程序可能在登录界面还没退出时就运行了，先等登录界面（LogonUI）退出、桌面淡入，
-	/// 然后才接管桌面，在那之前系统桌面上的图标照常显示。
+	/// 启动时不播飞入动画的原因（写进启动分段日志）。
 	/// </summary>
-	async Task StartTakeoverWhenReadyAsync()
+	string StartupFlightOffReason()
 	{
-		var started = DateTime.UtcNow;
-		if (IsLogonScreenShowing())
+		if (!Settings.FlightAnimation)
 		{
-			Log.Info("登录界面还没退出，等桌面显示出来再接管");
-			while (IsLogonScreenShowing() && DateTime.UtcNow - started < TimeSpan.FromSeconds(20))
-			{
-				await Task.Delay(500);
-			}
-			// 登录界面退出后桌面还要淡入一会儿
-			await Task.Delay(1500);
+			return "关掉了飞入动画";
 		}
-		StartTakeover();
-	}
-
-	/// <summary>
-	/// 本会话的登录界面（欢迎、锁屏画面）是否还在显示：登录完成、桌面显示出来后 LogonUI 进程就退出了。
-	/// </summary>
-	static bool IsLogonScreenShowing()
-	{
-		using var current = Process.GetCurrentProcess();
-		var processes = Process.GetProcessesByName("LogonUI");
-		try
+		if (DesktopHost.IconsHiddenBySystem())
 		{
-			return processes.Any(p => p.SessionId == current.SessionId);
+			return "系统关掉了显示桌面图标";
 		}
-		finally
-		{
-			foreach (var process in processes)
-			{
-				process.Dispose();
-			}
-		}
+		return _iconsHidden ? "启动时隐藏桌面图标" : "启动时隐藏分区";
 	}
 
 	/// <summary>
@@ -840,7 +824,7 @@ internal sealed class FenceManager
 				continue;
 			}
 			var from = window.GetIconRect(item.FullPath);
-			var flying = new FlyingIcon(image, insertAfter);
+			var flying = new FlyingIcon(image, insertAfter, Privacy.Current.IconsBetween(Privacy.AreaOf(window.Model), PrivacyArea.DesktopIcons));
 			// 看不到的图标先藏在分区中央，起飞时淡入
 			flying.Place(from ?? FlyingIcon.CenteredIn(fence, 1, 1), from == null ? 0 : 1);
 			flying.Show();
@@ -1373,6 +1357,7 @@ internal sealed class FenceManager
 	/// </summary>
 	public void OnDesktopTakenOver()
 	{
+		StartupTimeline.TakenOver();
 		if (!_flyInAtStartup)
 		{
 			return;
@@ -2720,6 +2705,29 @@ internal sealed class FenceManager
 		_settingsWindow.Activate();
 	}
 
+	/// <summary>
+	/// 设置窗口开着（下载失败时据此决定要不要另发通知）。
+	/// </summary>
+	public bool IsSettingsOpen => _settingsWindow != null;
+
+	/// <summary>
+	/// 打开设置窗口并切到指定的页（导航里的名称）。
+	/// </summary>
+	public void ShowSettingsPage(string page)
+	{
+		ShowSettings();
+		_settingsWindow?.ShowPage(page);
+	}
+
+	/// <summary>
+	/// 托盘「检查更新…」和自动检查的通知点开：打开设置的「关于」页，在页里手动检查一次（不弹对话框）。
+	/// </summary>
+	public void ShowUpdateInSettings()
+	{
+		ShowSettingsPage("关于");
+		_ = Updater.CheckAsync(true);
+	}
+
 	void ShowTrayMenu(POINT point)
 	{
 		if (_tray == null || ComponentDispatcher.IsThreadModal)
@@ -2755,7 +2763,7 @@ internal sealed class FenceManager
 		menu.AddSeparator();
 		menu.Add("设置…", ShowSettings, isDefault: true);
 		menu.Add("开机自动启动", () => SetAutoStart(!autoStart), isChecked: autoStart);
-		menu.Add("检查更新…", () => _ = Updater.CheckAsync(true));
+		menu.Add("检查更新…", ShowUpdateInSettings);
 		menu.AddSeparator();
 		menu.Add("退出", App.Current.ExitApp);
 		menu.Show(_tray.Handle, point);
@@ -3129,7 +3137,9 @@ internal sealed class FenceManager
 	{
 		var reveal = Settings.PrivacyReveal;
 		bool obscure = Settings.PrivacyMode && !(reveal == PrivacyReveal.DesktopActive && _desktopActive);
-		Privacy.Update(new PrivacyState(obscure && Settings.PrivacyIcons, obscure && Settings.PrivacyNames, obscure && Settings.PrivacyTitles,
+		var areas = Settings.PrivacyAreas;
+		PrivacyMask Mask(PrivacyContent content) => new(obscure && content.Icons, obscure && content.Names, obscure && content.Titles);
+		Privacy.Update(new PrivacyState(Mask(areas.DesktopIcons), Mask(areas.DesktopFences), Mask(areas.PortalFences), Mask(areas.SmartFences),
 				reveal == PrivacyReveal.Hover, Settings.PrivacyBlurLevel));
 	}
 
@@ -3268,11 +3278,11 @@ internal sealed class FenceManager
 		// 上了密码锁的分区里的图标不进搜索（解锁着也不进：速览不经过分区本身，没法跟着它重新锁上）
 		foreach (var window in _windows.Where(w => !w.Model.IsPortal && !w.Model.PasswordLocked))
 		{
-			entries.AddRange(window.Items.Select(item => new SearchWindow.Entry(item, $"分区：{window.Model.Title}")));
+			entries.AddRange(window.Items.Select(item => new SearchWindow.Entry(item, $"分区：{window.Model.Title}", PrivacyArea.DesktopFences)));
 		}
 		if (_takeover != null)
 		{
-			entries.AddRange(_takeover.LooseItems.Select(item => new SearchWindow.Entry(item, "桌面")));
+			entries.AddRange(_takeover.LooseItems.Select(item => new SearchWindow.Entry(item, "桌面", PrivacyArea.DesktopIcons)));
 		}
 		return entries;
 	}

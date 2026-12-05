@@ -186,7 +186,7 @@ internal sealed class DesktopOrganizer : IDisposable
 					{
 						continue;
 					}
-					var flying = new FlyingIcon(icon, insertAfter);
+					var flying = new FlyingIcon(icon, insertAfter, Privacy.Current.IconsBetween(PrivacyArea.DesktopIcons, Privacy.AreaOf(window.Model)));
 					flying.Place(source, 1);
 					flying.Show();
 					flights.Add(FlyInAsync(window, item.FullPath, flying, source, delay));
@@ -206,7 +206,7 @@ internal sealed class DesktopOrganizer : IDisposable
 			var settlers = new List<(string Key, FlyingIcon Icon, RECT From)>();
 			foreach (var (key, (rect, icon)) in settling)
 			{
-				var flying = new FlyingIcon(icon, insertAfter);
+				var flying = new FlyingIcon(icon, insertAfter, Privacy.Current.DesktopIcons.Icons);
 				flying.Place(rect, 1);
 				flying.Show();
 				settlers.Add((key, flying, rect));
@@ -299,7 +299,7 @@ internal sealed class DesktopOrganizer : IDisposable
 			await Dispatcher.Yield(DispatcherPriority.Loaded);
 			var target = window.GetIconRect(key);
 			var to = target ?? FlyingIcon.CenteredIn(window.FlightFallbackRect(), source.Rect.Width / 2, source.Rect.Height / 2);
-			flying = new FlyingIcon(source.Icon, _manager.FlightInsertAfter());
+			flying = new FlyingIcon(source.Icon, _manager.FlightInsertAfter(), Privacy.Current.IconsBetween(PrivacyArea.DesktopIcons, Privacy.AreaOf(window.Model)));
 			flying.Place(source.Rect, 1);
 			// 桌面原处的图标与飞行的图标同时换手
 			_manager.TakeOff(key);

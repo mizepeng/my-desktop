@@ -69,7 +69,7 @@ Name: "{usersendto}\MyDesktop 映射分区"; Filename: "{app}\MyDesktop.exe"; Pa
 Name: "{usersendto}\MyDesktop 智能分区"; Filename: "{app}\MyDesktop.exe"; Parameters: "--smart-folder"; Comment: "用文件夹新建智能分区"
 
 [Registry]
-; 勾选开机自动启动时写当前用户的 Run 项，登录 Windows 后由系统启动。
+; 勾选开机自动启动时写当前用户的 Run 项，程序第一次启动时把它换成登录计划任务（跳板，见 src\MyDesktop\Core\AutoStart.cs）。
 ; 自动更新时不写：用户在程序里关掉开机自启后，静默升级不能又把它打开
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MyDesktop"; ValueData: """{app}\MyDesktop.exe"" --autostart"; Tasks: autostart; Check: not IsAutoUpdate
 ; 卸载时删除开机自启（程序里也能开关，不论安装时是否勾选都要删），以及没有扩展包时程序退而写入的注册表右键菜单
@@ -78,6 +78,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 Root: HKCU; Subkey: "Software\Classes\DesktopBackground\Shell\MyDesktop"; Flags: uninsdeletekey dontcreatekey
 
 [Run]
+; 勾选开机自动启动时先删掉本用户已有的开机计划任务，只留刚写的 Run 项，由程序启动时换成计划任务：免得重启前两个都在、开机启动两次
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object TaskName -eq 'MyDesktop 开机启动（{username}）' | Unregister-ScheduledTask -Confirm:$false"""; Flags: runhidden waituntilterminated; Tasks: autostart; Check: not IsAutoUpdate
 ; 信任右键菜单扩展包的签名证书，程序启动时会自动注册扩展包
 Filename: "{sys}\certutil.exe"; Parameters: "-addstore -f TrustedPeople ""{tmp}\MyDesktop.cer"""; Flags: runhidden; StatusMsg: "正在配置桌面右键菜单…"
 Filename: "{app}\MyDesktop.exe"; Description: "启动 MyDesktop"; Flags: nowait postinstall skipifsilent
@@ -89,7 +91,7 @@ Filename: "{app}\MyDesktop.exe"; Flags: nowait runasoriginaluser; Check: IsAutoU
 Filename: "{app}\MyDesktop.exe"; Parameters: "--command exit"; Flags: runhidden waituntilterminated; RunOnceId: "ExitApp"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-AppxPackage -Name MyDesktop.DesktopMenu | Remove-AppxPackage"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveMenuPackage"
 Filename: "{sys}\certutil.exe"; Parameters: "-delstore TrustedPeople {#CertThumbprint}"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveCertificate"
-; 清理旧版本留下的各用户开机自启计划任务
+; 清理各用户的开机自启计划任务（跳板，以及 1.0.9 直接启动主程序的旧任务）
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -Command ""Get-ScheduledTask -TaskPath '\' -ErrorAction SilentlyContinue | Where-Object TaskName -like 'MyDesktop 开机启动*' | Unregister-ScheduledTask -Confirm:$false"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutoStartTask"
 
 [UninstallDelete]

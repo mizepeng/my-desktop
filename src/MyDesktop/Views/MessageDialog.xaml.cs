@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Threading;
 using MyDesktop.Native;
 using static MyDesktop.Native.NativeMethods;
 
@@ -29,21 +28,6 @@ internal partial class MessageDialog : Window
 	{
 		var dialog = Create(title, message, buttons);
 		dialog.ShowDialog();
-		return dialog._result;
-	}
-
-	/// <summary>
-	/// 同 Show，但不是模态的：等用户点按钮期间，设置窗口、托盘菜单等照常能用（它们在有模态对话框时不响应）。
-	/// 用于更新提示这类不要求先处理完的询问；用嵌套的消息循环等窗口关掉，调用方照样拿到结果。
-	/// </summary>
-	public static int ShowModeless(string title, string message, params string[] buttons)
-	{
-		var dialog = Create(title, message, buttons);
-		var frame = new DispatcherFrame();
-		dialog.Closed += (_, _) => frame.Continue = false;
-		dialog.Show();
-		dialog.Activate();
-		Dispatcher.PushFrame(frame);
 		return dialog._result;
 	}
 
@@ -87,22 +71,27 @@ internal partial class MessageDialog : Window
 	/// </summary>
 	public const string Separator = "---";
 
-	void SetMessage(string message)
+	void SetMessage(string message) => FillMessage(MessagePanel, message);
+
+	/// <summary>
+	/// 按上面的规则把说明排进 panel（设置「关于」页的更新内容也用它，和对话框里排版一致）。
+	/// </summary>
+	public static void FillMessage(Panel panel, string message)
 	{
-		MessagePanel.Children.Clear();
+		panel.Children.Clear();
 		bool gap = false;
 		foreach (var line in message.Replace("\r", string.Empty).Split('\n'))
 		{
 			if (line.Trim().Length == 0)
 			{
-				gap = MessagePanel.Children.Count > 0;
+				gap = panel.Children.Count > 0;
 				continue;
 			}
 			if (line == Separator)
 			{
 				var rule = new Border { Height = 1, Margin = new Thickness(0, 8, 0, 8) };
 				rule.SetResourceReference(Border.BackgroundProperty, "DividerStrokeColorDefaultBrush");
-				MessagePanel.Children.Add(rule);
+				panel.Children.Add(rule);
 				gap = false;
 				continue;
 			}
@@ -115,7 +104,7 @@ internal partial class MessageDialog : Window
 				{
 					title.FontSize = 16;
 				}
-				MessagePanel.Children.Add(title);
+				panel.Children.Add(title);
 				gap = false;
 				continue;
 			}
@@ -130,64 +119,14 @@ internal partial class MessageDialog : Window
 				var text = Line(line[2..], default);
 				Grid.SetColumn(text, 1);
 				item.Children.Add(text);
-				MessagePanel.Children.Add(item);
+				panel.Children.Add(item);
 			}
 			else
 			{
-				MessagePanel.Children.Add(Line(line, margin));
+				panel.Children.Add(Line(line, margin));
 			}
 		}
 	}
 
 	static TextBlock Line(string text, Thickness margin) => new() { Text = text, TextWrapping = TextWrapping.Wrap, LineHeight = 21, Margin = margin };
-
-	/// <summary>
-	/// 显示带进度条和「取消」按钮的对话框，执行 work 直到完成；点取消或关闭窗口会取消它。
-	/// 返回是否顺利完成；出错时由 error 带回异常，取消时 error 为空。
-	/// </summary>
-	public static bool ShowProgress(string title, string message, Func<IProgress<double>, CancellationToken, Task> work, out Exception? error)
-	{
-		var dialog = new MessageDialog { Title = title };
-		dialog.HeaderText.Text = title;
-		dialog.SetMessage(message);
-		dialog.ProgressBar.Visibility = Visibility.Visible;
-		using var cancel = new CancellationTokenSource();
-		var button = new Button { Content = "取消", MinWidth = 96, IsCancel = true };
-		button.Click += (_, _) => dialog.Close();
-		dialog.ButtonPanel.Children.Add(button);
-		bool completed = false;
-		bool closed = false;
-		Exception? failure = null;
-		// 完成后由这里关闭窗口时不算取消
-		dialog.Closing += (_, _) =>
-		{
-			if (!completed)
-			{
-				cancel.Cancel();
-			}
-		};
-		dialog.Closed += (_, _) => closed = true;
-		dialog.Loaded += async (_, _) =>
-		{
-			try
-			{
-				await work(new Progress<double>(value => dialog.ProgressBar.Value = value), cancel.Token);
-				completed = true;
-			}
-			catch (OperationCanceledException) when (cancel.IsCancellationRequested)
-			{
-			}
-			catch (Exception ex)
-			{
-				failure = ex;
-			}
-			if (!closed)
-			{
-				dialog.Close();
-			}
-		};
-		dialog.ShowDialog();
-		error = failure;
-		return completed;
-	}
 }

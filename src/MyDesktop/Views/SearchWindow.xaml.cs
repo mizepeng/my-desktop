@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using MyDesktop.Core;
+using MyDesktop.Models;
 using MyDesktop.Native;
 using MyDesktop.Services;
 using static MyDesktop.Native.NativeMethods;
@@ -26,21 +28,42 @@ internal partial class SearchWindow : Window
 	const int MaxBrowseRows = 10;
 
 	/// <summary>
-	/// 一个候选图标和它所在的位置（哪个分区，或桌面上）。
+	/// 一个候选图标、它所在的位置（哪个分区，或桌面上）和隐私模式下按哪个区域打码（构建时写明，不从名称、路径反推）。
 	/// </summary>
-	public sealed record Entry(FenceItem Item, string Location);
+	public sealed record Entry(FenceItem Item, string Location, PrivacyArea Area);
 
 	/// <summary>
 	/// 结果列表的一行：分类标题（常用、全部）或一个图标，只有图标行能选中。
 	/// 用类而不是记录：同一个图标可能同时出现在常用和全部里，两行要是不同的对象，列表才能分别选中。
 	/// </summary>
-	public sealed class Row
+	public sealed class Row : INotifyPropertyChanged
 	{
+		public event PropertyChangedEventHandler? PropertyChanged;
+
 		public string? Header { get; init; }
 
 		public Entry? Entry { get; init; }
 
 		public bool IsSelectable => Entry != null;
+
+		/// <summary>
+		/// 隐私模式下这一行按来源区域要打码的内容，由 ResultContainer 样式里的触发器设到行上。
+		/// 「桌面」行的位置文字不是分区标题，桌面图标区域的 Titles 始终为 false。
+		/// </summary>
+		PrivacyMask Mask => Entry is { } entry ? Privacy.Current.For(entry.Area) : default;
+
+		public bool IconsObscured => Mask.Icons;
+
+		public bool NamesObscured => Mask.Names;
+
+		public bool TitlesObscured => Mask.Titles;
+
+		public void NotifyPrivacyChanged()
+		{
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconsObscured)));
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NamesObscured)));
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TitlesObscured)));
+		}
 	}
 
 	readonly Action<FenceItem> _open;
@@ -65,12 +88,25 @@ internal partial class SearchWindow : Window
 			}
 		});
 		SizeChanged += (_, _) => KeepOnScreen();
-		Privacy.Apply(this, Privacy.Current, false);
+		Privacy.ApplyShared(this, Privacy.Current);
 		Privacy.Changed += ApplyPrivacy;
 		Closed += (_, _) => Privacy.Changed -= ApplyPrivacy;
 	}
 
-	void ApplyPrivacy() => Privacy.Apply(this, Privacy.Current, false);
+	/// <summary>
+	/// 行来自不同区域，窗口上只设露出时机和模糊程度，各行按自己的区域由样式里的触发器打码；开着时改了隐私设置，各行跟着刷新。
+	/// </summary>
+	void ApplyPrivacy()
+	{
+		Privacy.ApplyShared(this, Privacy.Current);
+		if (ResultsList.ItemsSource is List<Row> rows)
+		{
+			foreach (var row in rows)
+			{
+				row.NotifyPrivacyChanged();
+			}
+		}
+	}
 
 	protected override void OnSourceInitialized(EventArgs e)
 	{

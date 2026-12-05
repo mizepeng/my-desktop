@@ -41,6 +41,13 @@ public partial class App : Application
 			Shutdown();
 			return;
 		}
+		// 开机跳板：只负责等资源管理器的桌面就绪后交给它启动主程序，自己不运行主程序、不占单实例互斥体（见 AutoStart.Launch）
+		if (e.Args.Contains(AutoStart.LauncherArgument, StringComparer.OrdinalIgnoreCase))
+		{
+			AutoStart.Launch(e.Args, IsInstanceRunning);
+			Shutdown();
+			return;
+		}
 		var folders = ParseFolders(e.Args);
 		bool restart = e.Args.Contains(RestartArgument, StringComparer.OrdinalIgnoreCase);
 		if (!AcquireSingleInstance(restart ? TimeSpan.FromSeconds(20) : TimeSpan.Zero))
@@ -63,7 +70,13 @@ public partial class App : Application
 		SystemTheme.ApplyToMenus();
 		Log.Info($"启动 {typeof(App).Assembly.GetName().Version}，数据目录：{AppPaths.DataDir}，管理员权限：{(Environment.IsPrivilegedProcess ? "是" : "否")}，"
 				+ $".NET 运行时：{Environment.Version}，Windows：{WindowsVersion()}");
+		StartupTimeline.Begin(e.Args.Contains(AutoStart.Argument, StringComparer.OrdinalIgnoreCase), SessionState.Query());
 		var settings = SettingsStore.Load(out bool firstRun);
+		if (settings.PrivacyAreasMigrated)
+		{
+			// 下次保存配置时写回新字段，之后不再迁移；保存之前重启的话，按同样的旧开关再迁移一次，结果相同
+			Log.Info("隐私模式的打码内容由旧的全局开关迁移为按区域设置，四个区域都保留升级前的设置");
+		}
 		FenceManager.ApplyRenderMode(settings.HardwareAcceleration);
 		Manager = new FenceManager(settings);
 		StartWhenDesktopReady(Manager, firstRun, command, folders);
@@ -130,6 +143,7 @@ public partial class App : Application
 	{
 		void Start()
 		{
+			StartupTimeline.DesktopViewReady();
 			manager.Start(firstRun);
 			if (command is AppCommand value)
 			{
@@ -225,8 +239,7 @@ public partial class App : Application
 	/// </summary>
 	bool AcquireSingleInstance(TimeSpan wait)
 	{
-		var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.DataDir.ToUpperInvariant())))[..16];
-		_mutex = new Mutex(true, $"Local\\MyDesktop-{hash}", out _ownsMutex);
+		_mutex = new Mutex(true, InstanceMutexName(), out _ownsMutex);
 		if (!_ownsMutex && wait > TimeSpan.Zero)
 		{
 			try
@@ -240,6 +253,25 @@ public partial class App : Application
 			}
 		}
 		return _ownsMutex;
+	}
+
+	static string InstanceMutexName()
+	{
+		var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.DataDir.ToUpperInvariant())))[..16];
+		return $"Local\\MyDesktop-{hash}";
+	}
+
+	/// <summary>
+	/// 同一数据目录的主程序已在运行（开机跳板据此不重复启动）。
+	/// </summary>
+	static bool IsInstanceRunning()
+	{
+		if (!Mutex.TryOpenExisting(InstanceMutexName(), out var mutex))
+		{
+			return false;
+		}
+		mutex.Dispose();
+		return true;
 	}
 
 	/// <summary>

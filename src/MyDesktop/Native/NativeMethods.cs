@@ -621,6 +621,36 @@ internal static class NativeMethods
 	[DllImport("wtsapi32.dll")]
 	public static extern bool WTSUnRegisterSessionNotification(IntPtr hwnd);
 
+	public const int WTS_CURRENT_SESSION = -1;
+	public const int WTSSessionInfoEx = 25;
+	public const int WTSActive = 0;
+	public const int WTS_SESSIONSTATE_LOCK = 0;
+	public const int WTS_SESSIONSTATE_UNLOCK = 1;
+
+	/// <summary>
+	/// 查本会话的信息；WTSSessionInfoEx 返回 WTSINFOEX（Level 之后按 8 字节对齐的 WTSINFOEX_LEVEL1：SessionId、SessionState、SessionFlags…），用完 WTSFreeMemory。
+	/// </summary>
+	[DllImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW", SetLastError = true)]
+	public static extern bool WTSQuerySessionInformation(IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
+
+	[DllImport("wtsapi32.dll")]
+	public static extern void WTSFreeMemory(IntPtr memory);
+
+	/// <summary>
+	/// 进程是否在作业对象里（job 为 0 表示任意作业）。
+	/// </summary>
+	[DllImport("kernel32.dll", SetLastError = true)]
+	public static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+
+	public const int JobObjectBasicAccountingInformation = 1;
+	public const int JobObjectExtendedLimitInformation = 9;
+
+	/// <summary>
+	/// 查作业对象的信息；job 为 0 时查本进程所在的作业。按字节缓冲区读，只取需要的几个字段。
+	/// </summary>
+	[DllImport("kernel32.dll", SetLastError = true)]
+	public static extern bool QueryInformationJobObject(IntPtr job, int infoClass, byte[] info, int length, out int returned);
+
 	public const uint CLR_INVALID = 0xFFFFFFFF;
 
 	[DllImport("gdi32.dll")]
