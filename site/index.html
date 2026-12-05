@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>MyDesktop 桌面分区 · 让 Windows 11 桌面井井有条</title>
+	<meta name="description" content="MyDesktop 是一款免费的 Windows 11 桌面整理工具：用半透明的分区把桌面图标分门别类地收纳起来，一键整理、标签页、速览搜索、文件夹映射、隐私模式。文件始终留在桌面上，退出即恢复。">
+	<meta name="theme-color" content="#070b18">
+	<meta property="og:title" content="MyDesktop 桌面分区">
+	<meta property="og:description" content="免费的 Windows 11 桌面整理工具，一键把杂乱的桌面理清楚。">
+	<link rel="icon" href="favicon.ico" sizes="any">
+	<link rel="icon" href="assets/img/app.png" type="image/png">
+	<link rel="stylesheet" href="assets/site.css">
+	<script>document.documentElement.classList.add("js");</script>
+</head>
+<body data-root="./" data-page="home">
+	<header class="site-header"></header>
+
+	<main>
+		<section class="hero">
+			<div class="wrap">
+				<a class="eyebrow" href="changelog/">
+					<span class="dot"></span>
+					<span>Windows 11 桌面整理工具</span>
+					<span data-rel-ready hidden>· 最新 <span data-rel="version"></span></span>
+				</a>
+				<h1>让桌面<span class="grad-text">井井有条</span></h1>
+				<p class="lead">用半透明的分区把桌面图标分门别类地收纳起来，一键就能把杂乱的桌面理清楚。图标只是换个地方显示，文件始终留在桌面上；退出 MyDesktop，桌面就恢复原样。</p>
+				<div class="hero-actions">
+					<a class="btn btn-primary" href="https://github.com/mizepeng/my-desktop/releases/latest" data-rel="download">
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.4l3.3 3.3V4a1 1 0 0 1 1-1zM5 19h14a1 1 0 1 1 0 2H5a1 1 0 1 1 0-2z"/></svg>
+						免费下载
+					</a>
+					<a class="btn btn-ghost" href="#features">看看能做什么</a>
+				</div>
+				<p class="hero-meta">
+					<span>免费</span><span>自动更新</span><span>Windows 11 64 位</span><span data-rel-ready hidden><span data-rel="version"></span> · <span data-rel="size"></span></span>
+				</p>
+				<div class="hero-stage">
+					<div class="screen">
+						<video data-autoplay muted loop playsinline preload="auto" poster="assets/video/hero.jpg" src="assets/video/hero.mp4" aria-label="演示：右键桌面选择一键整理，图标飞进快捷方式、文件夹、文档、图片等分区"></video>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="section" id="features">
+			<div class="wrap">
+				<div class="section-head reveal">
+					<div class="kicker">功能</div>
+					<h2>收得整齐，用起来和原来一样</h2>
+					<p>打开、右键菜单、重命名、复制粘贴、框选、拖放都和系统桌面一样，图标还能在分区、桌面和资源管理器之间随意拖动。<a href="#" data-cfg="intro" hidden>去 B 站看完整介绍视频 →</a></p>
+				</div>
+
+				<div class="feature reveal">
+					<div class="feature-text">
+						<span class="tag">标签页</span>
+						<h3>几个分区，共用一块地方</h3>
+						<p>把一个分区拖到另一个分区的标题栏上松手，就合并成带标签的分区，省出桌面空间。</p>
+						<ul>
+							<li>鼠标停在标签上、点击标签或滚动滚轮都能切换</li>
+							<li>按住 <kbd>Shift</kbd> 拖动标签调整顺序，拖出标题栏就拆回独立分区</li>
+							<li>每个标签的外观、排序和整理规则各自保留</li>
+						</ul>
+					</div>
+					<div class="screen">
+						<video data-autoplay muted loop playsinline preload="none" poster="assets/video/tabs.jpg" src="assets/video/tabs.mp4" aria-label="演示：把图片分区拖到文档分区的标题栏上，合并成标签页并切换标签"></video>
+					</div>
+				</div>
+
+				<div class="feature flip reveal">
+					<div class="feature-text">
+						<span class="tag">速览与搜索</span>
+						<h3>不切窗口，也能找到桌面上的文件</h3>
+						<p>按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>，分区和桌面图标浮到当前窗口上面，同时弹出搜索框。</p>
+						<ul>
+							<li>输入名称、全拼或首字母，比如 <code>jsb</code> 找到「记事本」</li>
+							<li>回车打开，搜索结果还会标出图标在哪个分区</li>
+							<li>按 <kbd>Esc</kbd> 或点空白处，回到刚才的窗口</li>
+						</ul>
+					</div>
+					<div class="screen">
+						<video data-autoplay muted loop playsinline preload="none" poster="assets/video/peek.jpg" src="assets/video/peek.mp4" aria-label="演示：浏览网页时按 Ctrl+Alt+Space 呼出速览，搜索并打开桌面上的文件"></video>
+					</div>
+				</div>
+
+				<div class="feature reveal">
+					<div class="feature-text">
+						<span class="tag">文件夹映射</span>
+						<h3>常用文件夹，直接放在桌面上</h3>
+						<p>把「下载」等常用文件夹映射成分区，不用打开资源管理器就能看到里面的文件。</p>
+						<ul>
+							<li>双击文件夹在分区里向下浏览，点标题栏里的路径逐级返回</li>
+							<li>智能分区只显示符合条件的文件，比如「最近 7 天的下载」</li>
+							<li>在资源管理器里右键文件夹，也能直接映射成分区</li>
+						</ul>
+					</div>
+					<div class="screen">
+						<video data-autoplay muted loop playsinline preload="none" poster="assets/video/folder.jpg" src="assets/video/folder.mp4" aria-label="演示：把下载文件夹映射成分区，在分区里浏览子文件夹"></video>
+					</div>
+				</div>
+
+				<div class="feature flip reveal">
+					<div class="feature-text">
+						<span class="tag">隐私模式</span>
+						<h3>共享屏幕，也不怕露隐私</h3>
+						<p>按 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd>，图标换成同色的色团，名称和分区标题模糊打码；鼠标指着哪个就露出哪个。</p>
+						<ul>
+							<li>桌面图标、普通分区、映射分区可以分别选打码哪几项</li>
+							<li>也可以设成桌面在前台时才露出，或者一直不露出</li>
+							<li>重要的分区还能单独上密码锁，用密码或 Windows Hello 解锁</li>
+						</ul>
+					</div>
+					<div class="screen">
+						<video data-autoplay muted loop playsinline preload="none" poster="assets/video/privacy.jpg" src="assets/video/privacy.mp4" aria-label="演示：开启隐私模式后图标和标题被打码，鼠标指着的项目清晰露出"></video>
+					</div>
+				</div>
+
+				<div class="duo">
+					<div class="duo-item reveal">
+						<div class="screen">
+							<video data-autoplay muted loop playsinline preload="none" poster="assets/video/rollup.jpg" src="assets/video/rollup.mp4" aria-label="演示：双击标题栏卷起分区，鼠标移上去自动展开"></video>
+						</div>
+						<h3>双击标题栏，卷起来</h3>
+						<p>鼠标移上去自动展开，移开又收起；也能设成卷起后连标题栏一起藏起来，用到时再出现。</p>
+					</div>
+					<div class="duo-item reveal">
+						<div class="screen">
+							<video data-autoplay muted loop playsinline preload="none" poster="assets/video/hide.jpg" src="assets/video/hide.mp4" aria-label="演示：双击桌面空白处，图标和分区隐藏，再双击恢复"></video>
+						</div>
+						<h3>双击桌面，只留壁纸</h3>
+						<p>双击桌面空白处隐藏图标和分区，再双击就回来；可以选只隐藏桌面图标或只隐藏分区。</p>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="section" style="padding-top:24px">
+			<div class="wrap">
+				<div class="section-head reveal">
+					<div class="kicker">更多功能</div>
+					<h2>细节，都替你想好了</h2>
+				</div>
+				<div class="cards">
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h7M4 12h5M4 17h7"/><path d="M14 6l3 3-3 3"/><path d="M17 9h3v9h-6"/></svg></div>
+						<h3>自动整理</h3>
+						<p>新下载的文件自动归进对应的分区。规则可以按扩展名、名称、快捷方式指向的程序来定，随你修改。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="#a9c0ff" stroke="none"/></svg></div>
+						<h3>外观随心</h3>
+						<p>毛玻璃、系统亚克力或半透明背景，每个分区单独设颜色、透明度、图标大小和视图。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M12 9v6M9 12h6"/></svg></div>
+						<h3>框选新建分区</h3>
+						<p>在桌面空白处拖出选框，松开就在那里建分区；按住 <kbd>Alt</kbd> 框选，顺手把框住的图标收进去。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg></div>
+						<h3>空格预览</h3>
+						<p>选中图标按空格，就用 QuickLook、PowerToys Peek 或 Seer 预览文件，不用打开程序。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+						<h3>分区密码锁</h3>
+						<p>给指定的分区上锁，用密码或 Windows Hello 解锁，鼠标离开后自动重新锁上。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="12" height="9" rx="1.5"/><rect x="15" y="7" width="7" height="11" rx="1.5"/><path d="M6 17h4M8 13v4"/></svg></div>
+						<h3>多显示器与缩放</h3>
+						<p>每种显示器组合、每种缩放比例下的布局分别记住，拔掉外接显示器再接回来也不乱。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/><path d="M4 17h6" stroke-dasharray="2 2.4"/></svg></div>
+						<h3>自由摆放</h3>
+						<p>分区里的图标可以放在任意格子、中间留空；重要的图标还能置顶，排序再怎么变都在最前面。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg></div>
+						<h3>备份与恢复</h3>
+						<p>一键整理、删除分区之前自动备份，也能随时手动备份或导出；误操作后在设置里一键恢复。</p>
+					</div>
+					<div class="card reveal">
+						<div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div>
+						<h3>桌面右键菜单</h3>
+						<p>桌面右键就能新建分区、新建映射分区、一键整理、打开设置，不用去托盘里找。</p>
+					</div>
+				</div>
+				<p class="cards-foot reveal">完整的功能说明见 <a href="https://github.com/mizepeng/my-desktop#readme">GitHub 上的说明文档</a>。</p>
+			</div>
+		</section>
+
+		<section class="section" style="padding-top:24px">
+			<div class="wrap">
+				<div class="section-head reveal">
+					<div class="kicker">放心使用</div>
+					<h2>接管的只是显示，文件始终在原处</h2>
+				</div>
+				<div class="trust">
+					<div class="trust-item reveal">
+						<strong>文件一个不动</strong>
+						<span>分区只记录哪些图标归它，不会移动任何文件。</span>
+					</div>
+					<div class="trust-item reveal">
+						<strong>退出即恢复</strong>
+						<span>退出或卸载后，桌面和原来完全一样；程序意外关闭也会自动恢复。</span>
+					</div>
+					<div class="trust-item reveal">
+						<strong>不打扰的更新</strong>
+						<span>有新版本只在通知区提示一下，确认后自动下载、安装并重新启动。</span>
+					</div>
+					<div class="trust-item reveal">
+						<strong>核对签名</strong>
+						<span>自动更新会核对安装包的签名，确认是作者发布的才安装。</span>
+					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="section" id="download">
+			<div class="wrap">
+				<div class="section-head reveal">
+					<div class="kicker">下载</div>
+					<h2>免费下载，功能全都有</h2>
+					<p>免费版和赞助版是同一个程序，功能完全一样、同一天更新。喜欢 MyDesktop 的话，赞助版是支持作者继续做下去的方式。</p>
+				</div>
+
+				<div class="editions">
+					<div class="edition reveal">
+						<div class="edition-name"><span>免费版</span><span class="badge badge-free">现在就能下载</span></div>
+						<div class="edition-price">免费</div>
+						<p class="edition-desc">从 GitHub 下载安装包，全部功能都能用，程序内自动更新。</p>
+						<ul class="checks">
+							<li>全部功能，没有任何限制</li>
+							<li>有新版本时自动提示、一键更新</li>
+							<li>安装包只有几 MB，缺少运行环境时自动装好</li>
+						</ul>
+						<div class="edition-actions">
+							<a class="btn btn-primary" href="https://github.com/mizepeng/my-desktop/releases/latest" data-rel="download">
+								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.4l3.3 3.3V4a1 1 0 0 1 1-1zM5 19h14a1 1 0 1 1 0 2H5a1 1 0 1 1 0-2z"/></svg>
+								下载<span data-rel-ready hidden>&nbsp;<span data-rel="version"></span></span>
+							</a>
+							<a class="btn btn-ghost" href="#" data-cfg="domestic" hidden>国内下载</a>
+							<a class="btn btn-ghost" href="https://github.com/mizepeng/my-desktop/releases">所有版本</a>
+						</div>
+						<p class="release-info" data-rel-ready hidden>
+							<span data-rel="name"></span> · <span data-rel="size"></span> · 发布于 <span data-rel="date"></span> · <a href="https://github.com/mizepeng/my-desktop/releases/latest" data-rel="notes">发行说明</a><br>
+							<span class="sha">SHA-256：<span data-rel="sha256"></span></span>
+						</p>
+						<p class="release-info" data-rel-error hidden></p>
+					</div>
+
+					<div class="edition edition-sponsor reveal">
+						<span class="glow" aria-hidden="true"></span>
+						<span class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+						<div class="edition-name"><span>赞助版</span><span class="badge badge-soon">即将推出</span></div>
+						<div class="edition-price">一份心意<small>价格以商店为准</small></div>
+						<p class="edition-desc">和免费版是同一个程序、同一天更新。在商店里购买，由商店负责安装和更新。</p>
+						<ul class="checks">
+							<li>和免费版完全相同的全部功能</li>
+							<li>商店一键安装、自动更新，换电脑登录账号就能装回来</li>
+							<li>商店签名，安装时不再弹出安全提示</li>
+							<li class="heart">「关于」页为你点亮一份专属的感谢特效</li>
+						</ul>
+						<div class="thanks-preview"><b>谢谢你，让 MyDesktop 能一直做下去。</b><br>每一份赞助，都是作者继续打磨它的底气。</div>
+						<div class="store-slots">
+							<div class="store-slot" data-store="msstore">
+								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6V5a4 4 0 0 1 8 0v1h3a1 1 0 0 1 1 1v12a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a1 1 0 0 1 1-1h3zm2 0h4V5a2 2 0 1 0-4 0v1zm-1 6v2h2v-2H9zm4 0v2h2v-2h-2zm-4 4v2h2v-2H9zm4 0v2h2v-2h-2z"/></svg>
+								<span><b>Microsoft Store</b><small>筹备中</small></span>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<div class="compare-wrap reveal">
+					<table class="compare">
+						<thead>
+							<tr><th scope="col">两个版本有什么不同</th><th scope="col">免费版</th><th scope="col">赞助版</th></tr>
+						</thead>
+						<tbody>
+							<tr><th scope="row">功能</th><td>全部功能</td><td>全部功能，完全相同</td></tr>
+							<tr><th scope="row">更新</th><td>程序内自动更新</td><td>商店自动更新</td></tr>
+							<tr><th scope="row">从哪里装</th><td>GitHub 发行版</td><td>Microsoft Store</td></tr>
+							<tr><th scope="row">安装时的安全提示</th><td>可能出现「Windows 已保护你的电脑」，点「仍要运行」即可</td><td>没有</td></tr>
+							<tr><th scope="row">专属感谢</th><td>—</td><td>「关于」页的专属感谢特效</td></tr>
+							<tr><th scope="row">价格</th><td>免费</td><td>以商店为准</td></tr>
+						</tbody>
+					</table>
+				</div>
+
+				<div class="steps">
+					<div class="step reveal"><strong>下载安装包</strong>点上面的「下载」，得到 <code>MyDesktop-Setup-版本号.exe</code>。</div>
+					<div class="step reveal"><strong>运行安装</strong>出现「Windows 已保护你的电脑」时，点「更多信息」→「仍要运行」。电脑上缺少 .NET 10 桌面运行时会自动下载安装（约 60 MB）。</div>
+					<div class="step reveal"><strong>开始整理</strong>装完自动启动，首次启动会问要不要一键整理桌面。之后在任务栏右下角的通知区（可能收在「^」里）找到它的图标。</div>
+				</div>
+				<p class="req">支持 Windows 11（64 位）；Windows 10 可以自行试用，但没有经过测试。安装遇到问题，先看看<a href="faq/">常见问题</a>。</p>
+			</div>
+		</section>
+
+		<section class="section" style="padding-top:24px">
+			<div class="wrap">
+				<div class="latest reveal">
+					<div>
+						<div class="section-head" style="text-align:left;margin:0"><div class="kicker">最近更新</div></div>
+						<h2>一直在更新</h2>
+						<p>大部分改进都来自用户的反馈。新功能上线时，B 站上会有一期更新视频，演示怎么用。</p>
+						<div class="hero-actions" style="justify-content:flex-start;margin-top:22px">
+							<a class="btn btn-ghost" href="changelog/">完整更新日志</a>
+							<a class="btn btn-ghost" href="https://space.bilibili.com/40760541">B 站更新视频</a>
+						</div>
+					</div>
+					<div id="latest-changes"><p class="loading">正在读取最近的更新…</p></div>
+				</div>
+			</div>
+		</section>
+	</main>
+
+	<footer class="site-footer"></footer>
+	<script src="assets/site.js" defer></script>
+</body>
+</html>

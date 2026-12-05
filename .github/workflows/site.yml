@@ -1,0 +1,59 @@
+# 官网：组装 site/ 并部署到 GitHub Pages（https://mizepeng.github.io/my-desktop/）
+# 发布 Release、推送改了官网相关文件的提交到 main 时自动运行，也可以在 Actions 页手动运行；组装步骤和本机预览一样，见 site/Build-Site.ps1 开头
+name: 官网
+
+on:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - docs/CHANGELOG.md
+      - docs/THANKS.md
+      - src/MyDesktop/Assets/app.png
+      - src/MyDesktop/Assets/app.ico
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  # 发布 Release 时工作流跑在标签上，而 github-pages 环境默认只允许 main 部署，所以转成在 main 上再触发一次本工作流
+  relay:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: 在 main 上重新部署
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "${{ github.repository }}" --ref main
+
+  deploy:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    # 同一时间只部署一次，后来的排队，不取消正在进行的部署
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 组装网站
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./site/Build-Site.ps1 -Out _site
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5
