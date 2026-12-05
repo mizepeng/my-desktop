@@ -1201,6 +1201,14 @@ internal sealed class FenceManager
 	{
 		DesktopHost.TraceZOrder("切换标签 {0} → {1}", current.Handle, target.Handle);
 		CopyFrame(current.Model, target.Model);
+		// 框选中的标签组换了显示的标签（比如鼠标去拖它时在别的标签上停了一下，自动切过去）：选中跟到新标签上，
+		// 否则新标签没有蓝框、拖动时也不跟着一起移动，看上去就是没框中
+		if (_selectedFences.Remove(current))
+		{
+			current.SetFenceSelected(false);
+			_selectedFences.Add(target);
+			target.SetFenceSelected(true);
+		}
 		await target.ShowInPlaceOf(current);
 		target.TakeOverFrom(current);
 		if (activate || current.IsActive)
@@ -1498,12 +1506,13 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
-	/// 框选完：选框完全框住的分区（卷起的按收起的那一条算）被选中，之后拖动其中一个就一起移动。返回是否选中了分区。
+	/// 框选完：选框框住的分区（卷起的按收起的那一条算，判定范围见 FenceSelectReach）被选中，之后拖动其中一个就一起移动。返回是否选中了分区。
 	/// </summary>
 	bool SelectFencesIn(RECT band)
 	{
+		var reach = FenceSelectReach(band);
 		var inside = _windows.Where(w => w.IsVisible && !IsHiddenTab(w) && w.GetLayoutBounds() is var r
-				&& r.Left >= band.Left && r.Top >= band.Top && r.Right <= band.Right && r.Bottom <= band.Bottom).ToList();
+				&& r.Left >= reach.Left && r.Top >= reach.Top && r.Right <= reach.Right && r.Bottom <= reach.Bottom).ToList();
 		if (inside.Count == 0)
 		{
 			return false;
@@ -1511,6 +1520,27 @@ internal sealed class FenceManager
 		SelectFences(inside);
 		Log.Info($"框选了 {inside.Count} 个分区");
 		return true;
+	}
+
+	/// <summary>
+	/// 框选分区时用来判定的范围（物理像素）：选框某条边离所在显示器的工作区边缘不到 24 DIP（同 SnapToScreenEdges）或已越过时，
+	/// 当作已经到了工作区边缘；再向四周放宽 8 DIP。按选框原样判定的话，鼠标最远只到屏幕宽高减 1，贴着屏幕右边、下边的分区差 1 像素框不住，
+	/// 贴着上边、左边的分区要从屏幕最边上那一行开始拖才框得住，选框差几个像素没框全也不算。
+	/// 左、上两边按选框左上角所在的显示器算，右、下两边按右下角所在的显示器算。
+	/// </summary>
+	static RECT FenceSelectReach(RECT band)
+	{
+		var (startWork, startScale) = GetMonitorWorkArea(MonitorFromPoint(new POINT(band.Left, band.Top), MONITOR_DEFAULTTONEAREST));
+		var (endWork, endScale) = GetMonitorWorkArea(MonitorFromPoint(new POINT(band.Right, band.Bottom), MONITOR_DEFAULTTONEAREST));
+		int startNear = (int)(24 * startScale);
+		int endNear = (int)(24 * endScale);
+		int left = band.Left - startWork.Left <= startNear ? Math.Min(band.Left, startWork.Left) : band.Left;
+		int top = band.Top - startWork.Top <= startNear ? Math.Min(band.Top, startWork.Top) : band.Top;
+		int right = endWork.Right - band.Right <= endNear ? Math.Max(band.Right, endWork.Right) : band.Right;
+		int bottom = endWork.Bottom - band.Bottom <= endNear ? Math.Max(band.Bottom, endWork.Bottom) : band.Bottom;
+		int startSlack = (int)Math.Round(8 * startScale);
+		int endSlack = (int)Math.Round(8 * endScale);
+		return new RECT(left - startSlack, top - startSlack, right + endSlack, bottom + endSlack);
 	}
 
 	/// <summary>
@@ -2117,7 +2147,7 @@ internal sealed class FenceManager
 	}
 
 	/// <summary>
-	/// 在桌面空白处框选完：完全框住了分区时选中它们（见 SelectFencesIn）；否则开着「框选后新建分区」时在选框右下角旁弹出创建分区、创建映射分区的菜单（照 Fences），点了才创建；菜单开着时选框留在原处。
+	/// 在桌面空白处框选完：框住了分区时选中它们（见 SelectFencesIn）；否则开着「框选后新建分区」时在选框右下角旁弹出创建分区、创建映射分区的菜单（照 Fences），点了才创建；菜单开着时选框留在原处。
 	/// 框住了散放图标时，多半只是想选中它们，按着 Alt 松开才弹菜单，创建的桌面分区直接收进这些图标；映射分区显示的是别的文件夹，不收。
 	/// </summary>
 	void OnBandFinished(RECT band, bool alt)
@@ -3989,6 +4019,53 @@ internal sealed class FenceManager
 			}
 		}
 		return best;
+	}
+
+	/// <summary>
+	/// 几个分区一起移动后保持相对位置避开别的分区（同 FindFreeSpot）：各分区现在占的范围是 layouts（物理像素，卷起的只算收起的那一条），
+	/// 整组压住了组外的分区或有分区跑出了所在显示器的工作区时，找整组挪动最少、都放得下的平移量，与相邻分区留出吸附间距。
+	/// 不用挪时返回 (0, 0)，放不下时返回 null。
+	/// </summary>
+	/// <param name="windows">一起移动的分区，与 layouts 一一对应；它们所在标签组的其他标签叠在同一个位置，也不算别的分区。</param>
+	public (int X, int Y)? FindFreeOffset(List<FenceWindow> windows, List<RECT> layouts)
+	{
+		var moving = windows.SelectMany(TabsOf).ToHashSet();
+		var others = _windows.Where(w => !moving.Contains(w)).Select(w => w.GetLayoutBounds()).ToList();
+		// 每个分区都留在自己现在所在显示器的工作区里，由此得出平移量的范围
+		var works = layouts.Select(r => GetMonitorWorkArea(MonitorFromRect(ref r, MONITOR_DEFAULTTONEAREST))).ToList();
+		int minX = layouts.Select((r, i) => works[i].WorkArea.Left - r.Left).Max();
+		int maxX = layouts.Select((r, i) => works[i].WorkArea.Right - r.Right).Min();
+		int minY = layouts.Select((r, i) => works[i].WorkArea.Top - r.Top).Max();
+		int maxY = layouts.Select((r, i) => works[i].WorkArea.Bottom - r.Bottom).Min();
+		if (minX > maxX || minY > maxY)
+		{
+			return null;
+		}
+		int gap = (int)Math.Round(Settings.SnapGap * works[0].Scale);
+		// 候选平移量：收进工作区的最少挪动、贴着工作区边缘、各分区贴着别的分区的四边（留出间距）
+		var xs = new List<int> { Math.Clamp(0, minX, maxX), minX, maxX };
+		var ys = new List<int> { Math.Clamp(0, minY, maxY), minY, maxY };
+		foreach (var r in layouts)
+		{
+			foreach (var o in others)
+			{
+				xs.Add(o.Right + gap - r.Left);
+				xs.Add(o.Left - gap - r.Right);
+				ys.Add(o.Bottom + gap - r.Top);
+				ys.Add(o.Top - gap - r.Bottom);
+			}
+		}
+		var candidates = xs.Where(x => x >= minX && x <= maxX).Distinct()
+				.SelectMany(x => ys.Where(y => y >= minY && y <= maxY).Distinct().Select(y => (X: x, Y: y)))
+				.OrderBy(d => (long)d.X * d.X + (long)d.Y * d.Y);
+		foreach (var d in candidates)
+		{
+			if (!layouts.Any(r => others.Any(o => o.IntersectsWith(r.Offset(d.X, d.Y)))))
+			{
+				return d;
+			}
+		}
+		return null;
 	}
 
 	void Watchdog()

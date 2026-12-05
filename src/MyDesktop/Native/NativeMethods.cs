@@ -981,6 +981,8 @@ internal struct RECT
 	public readonly bool Contains(POINT p) => p.X >= Left && p.X < Right && p.Y >= Top && p.Y < Bottom;
 
 	public readonly RECT Inflate(int size) => new(Left - size, Top - size, Right + size, Bottom + size);
+
+	public readonly RECT Offset(int dx, int dy) => new(Left + dx, Top + dy, Right + dx, Bottom + dy);
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

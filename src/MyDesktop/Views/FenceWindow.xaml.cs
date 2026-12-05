@@ -1015,30 +1015,72 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	public void MoveAlong(int left, int top)
 	{
+		// 正在滑向空位时被带着一起移动：停下滑动，免得滑动和拖动抢着摆位置
+		_slideVersion++;
 		HideBlurWhileMoving();
 		SetWindowPos(_hwnd, IntPtr.Zero, left, top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
 	}
 
 	/// <summary>
-	/// 一起移动结束：记下新位置；按 Esc 取消时（拖动的分区回到了原处）跟着回去。
+	/// 一起移动结束，记下各分区的新位置：按 Esc 取消时（拖动的分区回到了原处）其余分区跟着回去；
+	/// 移动后整组保持相对位置避开别的分区（FenceManager.FindFreeOffset），压住了别的分区或跑出了工作区时一起滑到最近的空位，
+	/// 放不下时一起滑回拖动前的位置，和单个分区一样（见 SaveAndAvoidOverlap）。本分区滑动途中又被拖动时返回 false，由那一次收尾。
 	/// </summary>
-	void FinishCompanions()
+	async Task<bool> FinishCompanions()
 	{
 		var companions = _companions;
 		_companions = [];
-		bool cancelled = GetBounds().Equals(_dragRectStart);
-		foreach (var (window, start) in companions)
+		var bounds = GetBounds();
+		bool cancelled = bounds.Equals(_dragRectStart);
+		bool moved = !cancelled && bounds.Width == _dragRectStart.Width && bounds.Height == _dragRectStart.Height;
+		(int X, int Y)? offset = (0, 0);
+		if (moved)
 		{
-			if (cancelled)
+			// 整组现在占的范围：各分区保存的位置还是拖动前的，按各自实际挪过的距离平移
+			var windows = companions.Select(c => c.Window).Prepend(this).ToList();
+			var layouts = companions.Select(c => c.Window.GetLayoutBounds().Offset(c.Window.GetBounds().Left - c.Start.Left, c.Window.GetBounds().Top - c.Start.Top))
+					.Prepend(GetLayoutBounds().Offset(bounds.Left - _dragRectStart.Left, bounds.Top - _dragRectStart.Top)).ToList();
+			offset = _manager.FindFreeOffset(windows, layouts);
+		}
+		if (offset is { X: 0, Y: 0 })
+		{
+			foreach (var (window, start) in companions)
 			{
-				window.MoveAlong(start.Left, start.Top);
+				if (cancelled)
+				{
+					window.MoveAlong(start.Left, start.Top);
+				}
+				window.EndMoveAlong(!cancelled);
 			}
-			window.EndMoveAlong(!cancelled);
+			SaveBounds();
+			return true;
+		}
+		var slides = companions.Select(c => c.Window.SlideAlong(offset is { } d ? c.Window.GetBounds().Offset(d.X, d.Y) : c.Start)).ToList();
+		var leader = SlideTo(offset is { } o ? bounds.Offset(o.X, o.Y) : _dragRectStart);
+		await Task.WhenAll(slides.Append(leader));
+		if (!await leader)
+		{
+			return false;
+		}
+		SaveBounds();
+		return true;
+	}
+
+	/// <summary>
+	/// 一起移动结束后跟着整组滑到 target（物理像素）再记下位置；滑动途中被拖动时停下，由那一次收尾。
+	/// </summary>
+	public async Task SlideAlong(RECT target)
+	{
+		if (await SlideTo(target))
+		{
+			EndMoveAlong(true);
 		}
 	}
 
 	public void EndMoveAlong(bool save)
 	{
+		// 自己拖动后滑向空位的途中被别的分区带着一起移动时，自己那次拖动没有收尾（见 FinishMoveSize），到这里才结束
+		_inSizeMove = false;
 		if (save)
 		{
 			SaveBounds();
@@ -1074,19 +1116,19 @@ internal partial class FenceWindow : Window
 		var mergeTarget = _mergeTarget;
 		SetMergeTarget(null);
 		bool together = _companions.Count > 0;
-		if (together)
-		{
-			FinishCompanions();
-		}
-		// 松手时鼠标在别的分区标题栏上：合并成标签页（按 Esc 取消、回到原处时不合并）
+		// 松手时鼠标在别的分区标题栏上：合并成标签页（按 Esc 取消、回到原处时不合并）；几个分区一起移动时不会合并
 		if (mergeTarget != null && !GetBounds().Equals(_dragRectStart))
 		{
 			await _manager.MergeAsync(this, mergeTarget);
 		}
 		else if (together)
 		{
-			// 几个分区一起移动时保持相对位置，不单独收进屏幕、避开别的分区
-			SaveBounds();
+			// 几个分区一起移动时保持相对位置，整组一起收进屏幕、避开别的分区
+			if (!await FinishCompanions())
+			{
+				// 滑动途中又被拖动，由那一次收尾
+				return;
+			}
 		}
 		else if (!await SaveAndAvoidOverlap())
 		{
