@@ -84,6 +84,12 @@ internal partial class SettingsWindow : Window
 		BlockComboBoxWheel();
 		_restartReasons = manager.RestartReasons();
 		Loaded += (_, _) => _ = RefreshPreviewToolsAsync();
+		if (StoreEdition.IsStore)
+		{
+			UpdateCard.Visibility = Visibility.Collapsed;
+			StoreUpdateCard.Visibility = Visibility.Visible;
+			return;
+		}
 		// 关掉设置窗口只退订，下载照常进行
 		manager.Updater.StateChanged += RenderUpdate;
 		Closed += (_, _) => manager.Updater.StateChanged -= RenderUpdate;

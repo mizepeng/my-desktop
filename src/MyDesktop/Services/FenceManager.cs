@@ -215,7 +215,15 @@ internal sealed class FenceManager
 		NotifyIfElevated();
 		NotifyIfRuntimeOutdated();
 		// Run 项、旧版本直接启动主程序的计划任务换成计划任务跳板，不耽误接管桌面
-		_dispatcher.InvokeAsync(AutoStart.Migrate, DispatcherPriority.Background);
+		_dispatcher.InvokeAsync(() =>
+		{
+			AutoStart.Migrate();
+			// 商店版第一次运行默认开启了开机自启：告诉用户怎么关（改系统设置要让用户知情）；第一次使用的在欢迎语里说（ShowWelcome 排在这之后），这里不重复
+			if (AutoStart.StoreEnabledByDefault && !firstRun)
+			{
+				_tray?.ShowBalloon("已开启开机自动启动", "MyDesktop 会在登录 Windows 时自动启动。不需要的话，右键托盘图标，取消勾选「开机自动启动」。");
+			}
+		}, DispatcherPriority.Background);
 
 		// 上次异常退出时桌面图标可能停留在隐藏状态，启动时先恢复
 		if (!DesktopHost.IconsHiddenBySystem())
@@ -331,8 +339,8 @@ internal sealed class FenceManager
 			_dispatcher.InvokeAsync(WarmUpPopup, DispatcherPriority.ApplicationIdle);
 		};
 		warmUp.Start();
-		// 用 --data 启动的测试实例不自动检查更新，免得和正式实例重复提示
-		if (!AppPaths.IsCustomDataDir)
+		// 用 --data 启动的测试实例不自动检查更新，免得和正式实例重复提示；商店版由商店更新，查 GitHub 的话会被「更新」成免费版
+		if (!AppPaths.IsCustomDataDir && !StoreEdition.IsStore)
 		{
 			Updater.Start();
 		}
@@ -2793,7 +2801,10 @@ internal sealed class FenceManager
 		menu.AddSeparator();
 		menu.Add("设置…", ShowSettings, isDefault: true);
 		menu.Add("开机自动启动", () => SetAutoStart(!autoStart), isChecked: autoStart);
-		menu.Add("检查更新…", ShowUpdateInSettings);
+		if (!StoreEdition.IsStore)
+		{
+			menu.Add("检查更新…", ShowUpdateInSettings);
+		}
 		menu.AddSeparator();
 		menu.Add("退出", App.Current.ExitApp);
 		menu.Show(_tray.Handle, point);
@@ -3321,6 +3332,7 @@ internal sealed class FenceManager
 	{
 		var message = "MyDesktop 用分区把桌面上的图标分门别类地收纳起来。\n\n"
 				+ "要现在按文件类型一键整理桌面吗？整理只是把图标归入各个分区，文件仍留在桌面文件夹里，不会被移动；随时可以把图标拖回桌面。\n\n"
+				+ (AutoStart.StoreEnabledByDefault ? "已开启开机自动启动。不需要的话，右键托盘图标，取消勾选「开机自动启动」。\n\n" : string.Empty)
 				+ "小提示：双击桌面空白处可以隐藏/显示所有图标和分区；右键托盘图标可以新建分区或打开设置。";
 		int choice = MessageDialog.Show("欢迎使用 MyDesktop", message, "一键整理桌面", "先创建一个空分区", "稍后");
 		if (choice == 0)

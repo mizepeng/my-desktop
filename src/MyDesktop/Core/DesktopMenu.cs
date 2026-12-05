@@ -25,7 +25,12 @@ internal static class DesktopMenu
 				try
 				{
 					bool packaged = false;
-					if (enabled)
+					if (StoreEdition.IsStore)
+					{
+						// 商店版的菜单由主包清单提供，一直注册着；设置里关掉时由菜单服务向主程序查询状态后隐藏（AppCommands.EncodeState）
+						packaged = true;
+					}
+					else if (enabled)
 					{
 						packaged = DesktopMenuPackage.Register();
 					}

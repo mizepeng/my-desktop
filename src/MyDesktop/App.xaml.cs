@@ -48,6 +48,12 @@ public partial class App : Application
 			Shutdown();
 			return;
 		}
+		// 商店版和免费版不能同时用；在占单实例互斥体之前检查：两个版本数据目录相同、互斥体相同，免费版在运行时商店版会把命令转交给它
+		if (StoreEdition.IsStore && !StoreEdition.EnsureFreeEditionRemoved())
+		{
+			Shutdown();
+			return;
+		}
 		var folders = ParseFolders(e.Args);
 		bool restart = e.Args.Contains(RestartArgument, StringComparer.OrdinalIgnoreCase);
 		if (!AcquireSingleInstance(restart ? TimeSpan.FromSeconds(20) : TimeSpan.Zero))
@@ -69,7 +75,8 @@ public partial class App : Application
 		RegisterExceptionHandlers();
 		SystemTheme.ApplyToMenus();
 		Log.Info($"启动 {typeof(App).Assembly.GetName().Version}，数据目录：{AppPaths.DataDir}，管理员权限：{(Environment.IsPrivilegedProcess ? "是" : "否")}，"
-				+ $".NET 运行时：{Environment.Version}，Windows：{WindowsVersion()}");
+				+ $".NET 运行时：{Environment.Version}，Windows：{WindowsVersion()}"
+				+ (StoreEdition.IsStore ? $"，商店版：{StoreEdition.PackageFullName}，单实例互斥体：{InstanceMutexName()}" : string.Empty));
 		StartupTimeline.Begin(e.Args.Contains(AutoStart.Argument, StringComparer.OrdinalIgnoreCase), SessionState.Query());
 		var settings = SettingsStore.Load(out bool firstRun);
 		if (settings.PrivacyAreasMigrated)

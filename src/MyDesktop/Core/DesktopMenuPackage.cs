@@ -10,7 +10,7 @@ namespace MyDesktop.Core;
 /// </summary>
 internal static class DesktopMenuPackage
 {
-	const string PackageName = "MyDesktop.DesktopMenu";
+	public const string PackageName = "MyDesktop.DesktopMenu";
 
 	static string AppDirectory => Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
 

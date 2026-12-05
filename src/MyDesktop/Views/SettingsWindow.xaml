@@ -1050,7 +1050,7 @@
 
 					<TextBlock Style="{StaticResource SectionTitle}" Text="更新" />
 					<!-- 检查、下载的结果都在这里显示，不弹对话框（见 Services/Updater 和 RenderUpdate） -->
-					<Border Style="{StaticResource Card}">
+					<Border x:Name="UpdateCard" Style="{StaticResource Card}">
 						<StackPanel>
 							<DockPanel>
 								<Button x:Name="CheckUpdateButton" VerticalAlignment="Center" Content="检查更新" DockPanel.Dock="Right" Click="CheckUpdate_Click" />
@@ -1098,6 +1098,13 @@
 									<ProgressBar x:Name="UpdateProgressBar" Margin="0,6,0,0" Maximum="1" />
 								</StackPanel>
 							</DockPanel>
+						</StackPanel>
+					</Border>
+					<!-- 商店版由 Microsoft Store 更新，代替上面两张卡片（见 Core/StoreEdition） -->
+					<Border x:Name="StoreUpdateCard" Style="{StaticResource Card}" Visibility="Collapsed">
+						<StackPanel>
+							<TextBlock Text="由 Microsoft Store 自动更新" />
+							<TextBlock Style="{StaticResource Hint}" Text="也可以在 Microsoft Store 的「库」里手动获取更新" />
 						</StackPanel>
 					</Border>
 
