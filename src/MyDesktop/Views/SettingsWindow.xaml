@@ -1076,7 +1076,8 @@
 							<TextBlock x:Name="UpdateVersionText" FontSize="16" FontWeight="SemiBold" />
 							<!-- 更新内容和更新对话框的排版一样（MessageDialog.FillMessage），限高滚动：Fluent 的滚动条（宽 12）叠在内容上，
 								向右伸进卡片的边距 16、内容右边留出 16，滚动条落在边距里不压字 -->
-							<ScrollViewer x:Name="UpdateNotesScroll" MaxHeight="260" Margin="0,10,-16,0" Padding="0,0,16,0" Focusable="False" VerticalScrollBarVisibility="Auto">
+							<ScrollViewer x:Name="UpdateNotesScroll" MaxHeight="260" Margin="0,10,-16,0" Padding="0,0,16,0" Focusable="False" VerticalScrollBarVisibility="Auto"
+									PreviewMouseWheel="UpdateNotesScroll_PreviewMouseWheel">
 								<StackPanel x:Name="UpdateNotesPanel" />
 							</ScrollViewer>
 							<TextBlock x:Name="UpdateNotesMissing" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed">

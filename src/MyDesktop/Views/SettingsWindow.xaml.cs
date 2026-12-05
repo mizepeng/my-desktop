@@ -121,6 +121,29 @@ internal partial class SettingsWindow : Window
 		}
 	}
 
+	/// <summary>
+	/// 「关于」页的更新内容限高滚动：ScrollViewer 不论能不能滚都会吃掉滚轮，鼠标停在更新内容上时页面滚不动。
+	/// 内容没超出限高、或已经滚到头时，把滚轮交给父级，让设置页面照常滚动。
+	/// </summary>
+	void UpdateNotesScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+	{
+		var scroll = UpdateNotesScroll;
+		bool atEdge = e.Delta > 0 ? scroll.VerticalOffset <= 0 : scroll.VerticalOffset >= scroll.ScrollableHeight;
+		if (!atEdge)
+		{
+			return;
+		}
+		e.Handled = true;
+		if (VisualTreeHelper.GetParent(scroll) is UIElement parent)
+		{
+			parent.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+			{
+				RoutedEvent = MouseWheelEvent,
+				Source = scroll,
+			});
+		}
+	}
+
 	void LoadValues()
 	{
 		_loading = true;
