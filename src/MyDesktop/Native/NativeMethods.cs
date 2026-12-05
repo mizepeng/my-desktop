@@ -456,6 +456,13 @@ internal static class NativeMethods
 	[DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
 	public static extern IntPtr GetModuleHandle(string? moduleName);
 
+	public const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
+	public const int ERROR_FILE_NOT_FOUND = 2;
+	public const int ERROR_PATH_NOT_FOUND = 3;
+
+	[DllImport("kernel32.dll", EntryPoint = "GetFileAttributesW", CharSet = CharSet.Unicode, SetLastError = true)]
+	public static extern uint GetFileAttributes(string path);
+
 	public delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int objectId, int childId, uint threadId, uint time);
 
 	[DllImport("user32.dll")]

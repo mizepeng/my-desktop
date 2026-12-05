@@ -94,6 +94,11 @@ internal sealed class DesktopItems : IDisposable
 	public void Refresh() => _view.Refresh();
 
 	/// <summary>
+	/// 用户手动刷新（F5）：重新读取，资源管理器视图里留着磁盘上已不存在的项目时立即让它刷新。
+	/// </summary>
+	public void RefreshAndRepair() => _view.RefreshAndRepair();
+
+	/// <summary>
 	/// 稍后刷新两次，用于资源管理器异步更新视图的场合（文件变化、在系统菜单里改了排列方式等）。
 	/// </summary>
 	public void RefreshSoon()

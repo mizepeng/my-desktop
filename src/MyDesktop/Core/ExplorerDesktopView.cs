@@ -89,6 +89,10 @@ internal sealed class ExplorerDesktopView : IDisposable
 	const uint SVSI_NOTAKEFOCUS = 0x40000000;
 	const int DefaultIconSize = 48;
 	static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
+	// 改名、删除、替换文件的那一会儿视图本来就可能短暂落后，超过这么久还在才算视图没跟上
+	static readonly TimeSpan StaleGrace = TimeSpan.FromSeconds(5);
+	// 自动修复的最小间隔；用户按 F5 不受限制
+	static readonly TimeSpan RepairInterval = TimeSpan.FromSeconds(30);
 
 	readonly Dispatcher _ui;
 	readonly Dispatcher _worker;
@@ -97,6 +101,12 @@ internal sealed class ExplorerDesktopView : IDisposable
 	IShellFolder? _desktop;
 	string? _lastSignature;
 	int _refreshQueued;
+	// 以下只在工作线程上读写：视图里列着、磁盘上已不存在的项目（B 站反馈「重命名后留下点不动的幽灵图标」）
+	readonly Dictionary<string, DateTime> _missingSince = new(StringComparer.OrdinalIgnoreCase);
+	readonly HashSet<string> _repaired = new(StringComparer.OrdinalIgnoreCase);
+	readonly HashSet<string> _unrepairable = new(StringComparer.OrdinalIgnoreCase);
+	DateTime _lastRepair = DateTime.MinValue;
+	bool _repairRequested;
 
 	public ExplorerDesktopView(Dispatcher ui)
 	{
@@ -138,6 +148,19 @@ internal sealed class ExplorerDesktopView : IDisposable
 		_worker.BeginInvoke(() =>
 		{
 			Interlocked.Exchange(ref _refreshQueued, 0);
+			Read();
+		});
+	}
+
+	/// <summary>
+	/// 用户手动刷新（F5）：重新读取，视图里有磁盘上已不存在的项目时不等宽限期、不受间隔限制，立即修复。
+	/// 视图正常时和 Refresh 一样，不让资源管理器重新枚举，免得开着自动排列时图标被重新排一遍。
+	/// </summary>
+	public void RefreshAndRepair()
+	{
+		_worker.BeginInvoke(() =>
+		{
+			_repairRequested = true;
 			Read();
 		});
 	}
@@ -217,12 +240,113 @@ internal sealed class ExplorerDesktopView : IDisposable
 			ResetView();
 			return;
 		}
-		if (snapshot == null || snapshot.Signature == _lastSignature)
+		if (snapshot == null)
+		{
+			return;
+		}
+		RepairStaleItems(snapshot);
+		if (snapshot.Signature == _lastSignature)
 		{
 			return;
 		}
 		_lastSignature = snapshot.Signature;
 		_ui.BeginInvoke(() => Changed?.Invoke(snapshot));
+	}
+
+	/// <summary>
+	/// 视图里列着、磁盘上已不存在的项目（改名、删除后视图没跟上），图标层会把它画成只有名称、没有图标、什么都做不了的「幽灵」。
+	/// 原生桌面上按 F5 让资源管理器重新枚举就消失，但它的图标列表被藏起来后用户按不到，所以由这里修复：
+	/// 超过宽限期还在（或用户按了 F5）时，先重新取视图（缓存的视图可能已被资源管理器换掉、一直读到旧内容），再让资源管理器刷新。
+	/// 只记日志、触发刷新，不从快照里过滤掉，修不好时照样显示出来、日志里看得到。
+	/// </summary>
+	void RepairStaleItems(DesktopSnapshot snapshot)
+	{
+		bool requested = _repairRequested;
+		_repairRequested = false;
+		var now = DateTime.UtcNow;
+		var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		foreach (var entry in snapshot.Items)
+		{
+			if (entry.IsFileSystem && IsMissing(entry.Key))
+			{
+				missing.Add(entry.Key);
+			}
+		}
+		var cleared = new List<string>();
+		foreach (var key in _missingSince.Keys.Where(k => !missing.Contains(k)).ToList())
+		{
+			_missingSince.Remove(key);
+			_unrepairable.Remove(key);
+			if (_repaired.Remove(key))
+			{
+				cleared.Add(key);
+			}
+		}
+		if (cleared.Count > 0)
+		{
+			Log.Info($"资源管理器桌面视图已不再列出磁盘上不存在的项目：{string.Join("、", cleared)}");
+		}
+		if (missing.Count == 0)
+		{
+			return;
+		}
+		foreach (var key in missing)
+		{
+			_missingSince.TryAdd(key, now);
+		}
+		var due = missing.Where(k => requested || (!_unrepairable.Contains(k) && now - _missingSince[k] >= StaleGrace)).ToList();
+		if (due.Count == 0 || (!requested && now - _lastRepair < RepairInterval))
+		{
+			return;
+		}
+		_lastRepair = now;
+		// 自动修复过一次还在的，这次之后不再自动修，免得每隔一段时间就让资源管理器刷新一遍；用户按 F5 时照样修
+		var giveUp = requested ? [] : due.Where(_repaired.Contains).ToList();
+		_repaired.UnionWith(due);
+		_unrepairable.UnionWith(giveUp);
+		Log.Warn($"资源管理器桌面视图里有 {due.Count} 个项目在磁盘上已不存在，重新获取视图并让资源管理器刷新"
+				+ $"（{(requested ? "手动刷新" : "自动修复")}）：{string.Join("、", due)}"
+				+ (giveUp.Count > 0 ? $"；其中 {giveUp.Count} 个上次修复后仍在，之后不再自动修复" : string.Empty));
+		try
+		{
+			ResetView();
+			if (EnsureView())
+			{
+				int result = ((IShellView)_view!).Refresh();
+				if (result != 0)
+				{
+					Log.Warn($"让资源管理器刷新桌面视图失败：0x{result:X8}");
+				}
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("让资源管理器刷新桌面视图失败", ex);
+			ResetView();
+		}
+		// 资源管理器异步重新枚举，稍后再读一次，不用等下一次轮询
+		var timer = new DispatcherTimer(DispatcherPriority.Background, _worker) { Interval = TimeSpan.FromSeconds(1) };
+		timer.Tick += (_, _) =>
+		{
+			timer.Stop();
+			Read();
+		};
+		timer.Start();
+	}
+
+	/// <summary>
+	/// 磁盘上确实没有这个文件或文件夹。加 \\?\ 前缀按原样查询，名称末尾的点和空格不会被去掉；
+	/// 只有明确「找不到」才算不存在，网络断开、没有权限等其他错误一律不算，不据此去刷新。
+	/// </summary>
+	static bool IsMissing(string path)
+	{
+		var literal = path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+		if (GetFileAttributes(literal) != INVALID_FILE_ATTRIBUTES)
+		{
+			return false;
+		}
+		int error = Marshal.GetLastWin32Error();
+		return error is ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND;
 	}
 
 	DesktopSnapshot? ReadSnapshot()

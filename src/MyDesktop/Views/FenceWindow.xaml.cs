@@ -3033,6 +3033,10 @@ internal partial class FenceWindow : Window
 	/// </summary>
 	void RefreshByUser()
 	{
+		if (IsDesktopFence)
+		{
+			_manager.DesktopItems?.RefreshAndRepair();
+		}
 		RefreshItems();
 		var paths = _items.Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		ShellIconLoader.Invalidate(paths.Contains);

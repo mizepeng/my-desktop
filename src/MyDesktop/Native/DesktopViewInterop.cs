@@ -98,6 +98,34 @@ internal interface IShellBrowser
 }
 
 /// <summary>
+/// Shell 视图，只用 Refresh：让资源管理器重新枚举桌面文件夹，和在原生桌面上按 F5 一样。
+/// 没用到的方法按虚表顺序占位。
+/// </summary>
+[ComImport]
+[Guid("000214E3-0000-0000-C000-000000000046")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IShellView
+{
+	[PreserveSig]
+	int GetWindow(out IntPtr hwnd);
+
+	[PreserveSig]
+	int ContextSensitiveHelp(int enterMode);
+
+	[PreserveSig]
+	int TranslateAccelerator(IntPtr message);
+
+	[PreserveSig]
+	int EnableModeless(int enable);
+
+	[PreserveSig]
+	int UIActivate(uint state);
+
+	[PreserveSig]
+	int Refresh();
+}
+
+/// <summary>
 /// 文件夹视图（含 IFolderView 的方法），用来读写桌面图标的位置、排列方式、间距和图标大小。
 /// 没用到的方法按虚表顺序占位。
 /// </summary>
