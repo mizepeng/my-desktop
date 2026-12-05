@@ -541,7 +541,7 @@
 									IsHitTestVisible="False"
 									Opacity="0.5"
 									FontSize="{DynamicResource TitleFontSize}"
-									Foreground="{DynamicResource FenceForeground}"
+									Foreground="#FF1F1F1F"
 									Text="筛选（支持拼音、首字母）" />
 						</Grid>
 						<StackPanel x:Name="TitleButtons" Grid.Column="2" Orientation="Horizontal" Opacity="0">
